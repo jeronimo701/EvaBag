@@ -1,0 +1,106 @@
+package ru.nanospora.evabag;
+
+import android.os.Build;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import javax.net.ssl.HttpsURLConnection;
+
+final class AppRelease {
+ static final long MAX_BYTES=512L*1024*1024;
+ private static final String[] ABI={"arm64-v8a","armeabi-v7a","x86_64","x86"};
+ record BuildInfo(String tag,String filename,String url,String sha,long bytes){}
+ private AppRelease(){}
+
+ static BuildInfo latest(AppCatalog.App app) throws Exception {
+  if(!app.downloadable())throw new IOException("not an APK");
+  URL url=new URL("https://api.github.com/repos/jeronimo701/"+app.repo()+"/releases/latest");
+  var c=(HttpsURLConnection)url.openConnection();
+  c.setConnectTimeout(5000);c.setReadTimeout(7000);c.setInstanceFollowRedirects(false);
+  c.setRequestProperty("Accept","application/vnd.github+json");
+  c.setRequestProperty("User-Agent","EvaBag-Android");
+  try{
+   if(c.getResponseCode()!=200)throw new IOException("release unavailable");
+   var data=new ByteArrayOutputStream();
+   byte[] block=new byte[8192];
+   try(var src=c.getInputStream()){
+    int n;
+    while((n=src.read(block))!=-1){if(data.size()+n>1024*1024)throw new IOException("release too large");data.write(block,0,n);}
+   }
+   return select(new JSONObject(new String(data.toByteArray(),StandardCharsets.UTF_8)),app,Build.SUPPORTED_ABIS);
+  }finally{c.disconnect();}
+ }
+
+ static BuildInfo select(JSONObject release,AppCatalog.App app,String[] abis) throws IOException {
+  String tag=release.optString("tag_name");
+  if(release.optBoolean("draft",true)||release.optBoolean("prerelease",true)||!isStableTag(app,tag))
+   throw new IOException("not a stable release");
+  JSONArray assets=release.optJSONArray("assets");
+  if(assets==null)throw new IOException("no assets");
+  BuildInfo winner=null;
+  int score=Integer.MIN_VALUE;
+  boolean duplicate=false;
+  for(int i=0;i<assets.length();i++){
+   JSONObject a=assets.optJSONObject(i);
+   if(a==null||!"uploaded".equals(a.optString("state")))continue;
+   String name=a.optString("name"), link=a.optString("browser_download_url"), digest=a.optString("digest");
+   long count=a.optLong("size",-1);
+   if(!name.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,140}\\.apk")||count<=0||count>MAX_BYTES||
+      !digest.matches("sha256:[a-f0-9]{64}")||!isAssetLink(link,app,tag,name))continue;
+   String low=name.toLowerCase(Locale.ROOT);
+   if(low.matches(".*(?:^|[-_.])(debug|unsigned|test|split|beta|alpha)(?:[-_.]|$).*"))continue;
+   int fit=abiScore(low,abis);
+   if(fit<0||("ShadeRoutes".equals(app.repo())&&low.endsWith("-gl.apk")))continue;
+   if(fit>score){winner=new BuildInfo(tag,name,link,digest.substring(7),count);score=fit;duplicate=false;}
+   else if(fit==score)duplicate=true;
+  }
+  if(winner==null||duplicate)throw new IOException("no unique compatible signed release asset");
+  return winner;
+ }
+
+ static boolean isAssetLink(String link,AppCatalog.App app,String tag,String name){
+  try{
+   URI u=URI.create(link);
+   return "https".equals(u.getScheme())&&"github.com".equals(u.getHost())&&u.getPort()==-1&&
+    u.getUserInfo()==null&&u.getRawQuery()==null&&u.getRawFragment()==null&&
+    ("/jeronimo701/"+app.repo()+"/releases/download/"+tag+"/"+name).equals(u.getRawPath());
+  }catch(IllegalArgumentException ex){return false;}
+ }
+
+ // Two projects intentionally publish two-component version names. No global coercion.
+ private static String canonicalVersion(AppCatalog.App app,String version){
+  if(version==null)return null;
+  String shortCore="(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)";
+  if("APK-Catalog".equals(app.repo())&&version.matches("v?"+shortCore))
+   return version+".0";
+  if("KomandDok".equals(app.repo())&&version.matches("(?:android-v)?"+shortCore))
+   return version.replaceFirst("^android-v","")+".0";
+  return version;
+ }
+
+ static boolean isStableTag(AppCatalog.App app,String tag){
+  return StableAppVersion.isStableTag(canonicalVersion(app,tag));
+ }
+
+ static boolean hasUpdate(AppCatalog.App app,String installed,String tag){
+  return StableAppVersion.hasUpdate(canonicalVersion(app,installed),canonicalVersion(app,tag));
+ }
+
+ static int abiScore(String name,String[] abis){
+  for(String arch:ABI){
+   if(!name.endsWith("-"+arch+".apk"))continue;
+   for(int i=0;i<abis.length;i++)if(arch.equals(abis[i]))return 100-i;
+   return -1;
+  }
+  if(name.endsWith("-universal.apk"))return 20;
+  // No ABI suffix: the verified repositories may publish one universal APK.
+  // Never treat unknown architecture aliases as a universal build.
+  if(name.matches(".*[-_.](arm(?:v[0-9]+|64|hf|el)?|aarch64|x86(?:-64)?|mips[0-9]*|riscv[0-9]*)([-_.].*)?\\.apk"))return -1;
+  return 10;
+ }
+}

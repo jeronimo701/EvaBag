@@ -1,0 +1,367 @@
+package ru.nanospora.evabag;
+
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.net.Uri;
+import android.content.res.Configuration;
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup.LayoutParams;
+import android.widget.*;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+
+public final class BagActivity extends Activity {
+ private ModelCatalog.Pack queued;
+ private static boolean recommended(ModelCatalog.Pack p){return p.id().equals("gigaam-v4-ru-en")||p.id().equals("qwen-2b");}
+ private final Handler handler=new Handler(Looper.getMainLooper());
+ private final Runnable ticker=new Runnable(){public void run(){paint();handler.postDelayed(this,300);}};
+ private final LinkedHashMap<ModelCatalog.Pack,Row> rows=new LinkedHashMap<>();
+ private record Row(LinearLayout box,TextView installed,TextView status,ProgressBar progress,Button button) {}
+ private PackStore store;
+ private final LinkedHashMap<AppCatalog.App,AppRow> appRows=new LinkedHashMap<>();
+ private record AppRow(TextView installed,TextView update,TextView note,Button action,Button releasePage){}
+ private AppDownloads downloads;
+ private boolean screenActive,otherProjectsExpanded,otherModelsExpanded;
+ private Button otherProjectsToggle;
+ private LinearLayout otherProjectsContent;
+ private final Runnable appTicker=new Runnable(){public void run(){
+  if(!screenActive||!showingApps)return;
+  for(var item:appRows.keySet())if(downloads.downloading(item))downloads.poll(item);
+  paintApps();
+  handler.postDelayed(this,1800);
+ }};
+ private ScrollView modelScreen,appScreen;
+ private BagDeck deck;
+ private TextView pageTitle;
+ private boolean showingApps;
+ private int text,muted,card,accent,readyCard,readyBadge,readyText,updateBadge,updateText;
+ private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
+ private TextView label(String value,int size,int color,int weight){
+  TextView v=new TextView(this);v.setText(value);v.setTextSize(size);v.setTextColor(color);
+  v.setTypeface(Typeface.create("sans-serif",weight));return v;
+ }
+ private android.graphics.drawable.GradientDrawable background(int color,int radius){
+  var d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;
+ }
+ @Override protected void onCreate(Bundle state){
+  super.onCreate(state);
+  store=new PackStore(getNoBackupFilesDir());
+  downloads=new AppDownloads(this,this::paintApps);
+  if(state!=null){
+   queued=ModelCatalog.find(state.getString("queued"));
+   otherProjectsExpanded=state.getBoolean("other_projects_expanded");
+   otherModelsExpanded=state.getBoolean("other_models_expanded");
+  }
+  boolean night=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+  text=night?0xfff0eafb:0xff23182e;muted=night?0xffc4b9d6:0xff5b506b;card=night?0xed342843:0xebfaf5ff;accent=night?0xffd2b2ff:0xff63419a;
+  readyCard=night?0xff20362f:0xffe7f4ec;
+  readyBadge=night?0xff345b48:0xffc5ead4;
+  readyText=night?0xffe2ffeb:0xff17442f;
+  updateBadge=night?0xff574317:0xffffe59b;
+  updateText=night?0xffffe387:0xff4b3300;
+  getWindow().setStatusBarColor(night?0xff2a2042:0xffeee3fa);
+  getWindow().setNavigationBarColor(night?0xff17162b:0xffecebfb);
+  LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.HORIZONTAL);
+  header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+  header.setPadding(dp(17),0,dp(15),0);
+  var mark=new ImageView(this);mark.setImageResource(R.drawable.evabag_mark);
+  header.addView(mark,new LinearLayout.LayoutParams(dp(34),dp(34)));
+  var brandTitle=label("Мешочек Евы",20,text,Typeface.BOLD);
+  brandTitle.setPadding(dp(9),0,dp(7),0);
+  header.addView(brandTitle,new LinearLayout.LayoutParams(0,LayoutParams.WRAP_CONTENT,1));
+  pageTitle=label("",13,accent,Typeface.BOLD);header.addView(pageTitle);
+  ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);modelScreen=scroll;
+  LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);col.setPadding(dp(18),0,dp(18),dp(28));
+  scroll.addView(col,new ScrollView.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
+  var tip=label("Общие офлайн-модели для приложений Евы. Выбери, что скачать; ничего не качается само.",15,muted,Typeface.NORMAL);
+  tip.setPadding(0,dp(6),0,dp(12));col.addView(tip);
+  var otherModelsContent=new LinearLayout(this);
+  otherModelsContent.setOrientation(LinearLayout.VERTICAL);
+  for(int group=0;group<3;group++){
+   if(group==1){
+    var toggle=accordionButton();
+    toggle.setOnClickListener(v->{
+     otherModelsExpanded=!otherModelsExpanded;
+     paintAccordion(toggle,otherModelsContent,"Другие модели",otherModelsExpanded);
+    });
+    col.addView(toggle,new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,dp(54)));
+    col.addView(otherModelsContent,new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
+    paintAccordion(toggle,otherModelsContent,"Другие модели",otherModelsExpanded);
+   }
+   var section=group==0?col:otherModelsContent;
+   var title=label(group==0?"Рекомендуем":group==1?"Модели речи":"Модели текста",19,accent,Typeface.BOLD);
+   title.setPadding(0,dp(11),0,dp(8));section.addView(title);
+   for(var p:ModelCatalog.all)if(group==0?recommended(p):!recommended(p)&&p.speech()==(group==1)){
+    LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+    box.setPadding(dp(14),dp(12),dp(14),dp(9));box.setBackground(background(card,14));
+    var lp=new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT);lp.bottomMargin=dp(8);section.addView(box,lp);
+    box.addView(label(p.label(),16,text,Typeface.BOLD));
+    var installed=label("\u2713 \u0421\u043a\u0430\u0447\u0430\u043d\u0430",14,readyText,Typeface.BOLD);
+    installed.setBackground(background(readyBadge,8));installed.setPadding(dp(8),dp(3),dp(8),dp(3));
+    installed.setVisibility(android.view.View.GONE);
+    var badgeLp=new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,LayoutParams.WRAP_CONTENT);
+    badgeLp.topMargin=dp(4);badgeLp.bottomMargin=dp(4);box.addView(installed,badgeLp);
+    box.addView(label(p.summary()+(p.speech()?" · "+pretty(p.bytes())+" загрузка":""),13,muted,Typeface.NORMAL));
+    var status=label("",13,muted,Typeface.NORMAL);box.addView(status);
+    ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(100);
+    box.addView(bar,new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,dp(9)));
+    Button b=new Button(this,null,android.R.attr.borderlessButtonStyle);b.setAllCaps(false);b.setTextColor(accent);
+    b.setOnClickListener(v->activate(p));box.addView(b,new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(42)));
+    rows.put(p,new Row(box,installed,status,bar,b));
+   }
+  }
+  appScreen=buildAppScreen();
+  deck=new BagDeck(this,header,modelScreen,appScreen,night,()->showApps(!showingApps));
+  setContentView(deck);
+  deck.post(()->{
+   var insets=deck.getWindowInsetsController();
+   if(insets!=null){
+    int bars=android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|
+       android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+    insets.setSystemBarsAppearance(night?0:bars,bars);
+   }
+  });
+  showApps(state!=null&&state.getBoolean("showing_apps"));
+  if(state!=null){
+   final int modelY=state.getInt("models_scroll");
+   final int appY=state.getInt("apps_scroll");
+   restoreScroll(modelScreen,modelY);
+   restoreScroll(appScreen,appY);
+  }
+  paint();
+ }
+ private static void restoreScroll(ScrollView screen,int position){
+  if(position<=0)return;
+  screen.addOnLayoutChangeListener(new View.OnLayoutChangeListener(){
+   @Override public void onLayoutChange(View view,int l,int t,int r,int b,int oldL,int oldT,int oldR,int oldB){
+    if(screen.getVisibility()!=View.VISIBLE||r<=l||b<=t)return;
+    screen.removeOnLayoutChangeListener(this);
+    screen.scrollTo(0,position);
+   }
+  });
+ }
+ private void showApps(boolean apps){
+  showingApps=apps;
+  deck.expose(apps);
+  pageTitle.setText(apps?"Приложения":"Модели");
+  handler.removeCallbacks(appTicker);
+  if(apps&&screenActive)refreshApps();
+ }
+ private void refreshApps(){
+  for(var item:appRows.keySet()){
+   if(downloads.downloading(item))downloads.poll(item);
+   else if((otherProjectsExpanded||AppCatalog.GROUPS.get(0).apps().contains(item))
+       &&downloads.installed(item)!=null)downloads.refresh(item);
+  }
+  paintApps();handler.removeCallbacks(appTicker);handler.postDelayed(appTicker,1800);
+ }
+ private ScrollView buildAppScreen(){
+  ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
+  LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);
+  col.setPadding(dp(18),0,dp(18),dp(28));
+  scroll.addView(col,new ScrollView.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
+  var tip=label("Тап по приложению скачивает стабильный APK. После проверки файл появится в «Загрузках». Установку подтверждаешь сам.",15,muted,Typeface.NORMAL);
+  tip.setPadding(0,dp(6),0,dp(12));col.addView(tip);
+  var core=AppCatalog.GROUPS.get(0);addApps(col,core.title(),core.apps());
+  otherProjectsToggle=accordionButton();
+  otherProjectsToggle.setOnClickListener(v->{
+   otherProjectsExpanded=!otherProjectsExpanded;
+   paintOtherProjectsToggle();
+   if(otherProjectsExpanded&&showingApps&&screenActive)refreshApps();
+  });
+  col.addView(otherProjectsToggle,new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,dp(54)));
+  otherProjectsContent=new LinearLayout(this);otherProjectsContent.setOrientation(LinearLayout.VERTICAL);
+  col.addView(otherProjectsContent,new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
+  for(var group:AppCatalog.GROUPS.subList(1,AppCatalog.GROUPS.size()))
+   addApps(otherProjectsContent,group.title(),group.apps());
+  paintOtherProjectsToggle();
+  return scroll;
+ }
+ private Button accordionButton(){
+  var toggle=new Button(this,null,android.R.attr.borderlessButtonStyle);
+  toggle.setAllCaps(false);toggle.setTextColor(accent);
+  toggle.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);
+  return toggle;
+ }
+ private static void paintAccordion(Button toggle,View content,String title,boolean expanded){
+  toggle.setText(title+(expanded?"  ▾":"  ▸"));
+  toggle.setContentDescription(title+(expanded?", свернуть список":", развернуть список"));
+  content.setVisibility(expanded?View.VISIBLE:View.GONE);
+ }
+ private void paintOtherProjectsToggle(){
+  paintAccordion(otherProjectsToggle,otherProjectsContent,"Другие проекты",otherProjectsExpanded);
+ }
+ private void addApps(LinearLayout col,String heading,java.util.List<AppCatalog.App> apps){
+  var title=label(heading,19,accent,Typeface.BOLD);
+  title.setPadding(0,dp(11),0,dp(8));col.addView(title);
+  for(var app:apps){
+   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+   box.setPadding(dp(14),dp(12),dp(14),dp(5));box.setBackground(background(card,14));
+   var lp=new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT);
+   lp.bottomMargin=dp(8);col.addView(box,lp);
+   box.addView(label(app.name(),16,text,Typeface.BOLD));
+   var about=label(app.description(),13,muted,Typeface.NORMAL);
+   about.setPadding(0,dp(3),0,0);box.addView(about);
+   Button b=new Button(this,null,android.R.attr.borderlessButtonStyle);b.setAllCaps(false);
+   b.setTextColor(accent);
+   if(app.downloadable()){
+    var installed=appBadge(box,readyText,readyBadge);
+    var update=appBadge(box,updateText,updateBadge);
+    var note=label("",13,muted,Typeface.NORMAL);
+    note.setPadding(0,dp(3),0,dp(5));note.setVisibility(View.GONE);box.addView(note);
+    var releasePage=new Button(this,null,android.R.attr.borderlessButtonStyle);
+    releasePage.setAllCaps(false);releasePage.setTextColor(accent);
+    releasePage.setText("Открыть релизы на GitHub ↗");
+    releasePage.setContentDescription(app.name()+": открыть список релизов GitHub в браузере");
+    releasePage.setVisibility(View.GONE);
+    releasePage.setOnClickListener(v->openExternalPage(app.releasesPage()));
+    appRows.put(app,new AppRow(installed,update,note,b,releasePage));
+    b.setText("Скачать APK");
+    box.setOnClickListener(v->{if(b.isEnabled())activateApp(app);});
+    b.setOnClickListener(v->activateApp(app));
+   }else if(app.link()==null){
+    if(app.packageName()!=null){
+     var installed=downloads.installed(app);
+     var badge=appBadge(box,installed==null?muted:readyText,installed==null?card:readyBadge);
+     badge.setText(installed==null?"Не установлено":"✓ Установлено"+(installed.versionName==null?"":" · "+installed.versionName));
+     badge.setVisibility(View.VISIBLE);
+    }
+    var unavailable=label(app.source(),13,muted,Typeface.NORMAL);
+    unavailable.setPadding(0,dp(6),0,dp(8));box.addView(unavailable);
+    continue;
+   }else{
+    b.setText(app.source()+" ↗");
+    b.setContentDescription(app.name()+": открыть сайт");
+    b.setOnClickListener(v->openAppPage(app));
+   }
+   box.addView(b,new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(48)));
+   if(app.downloadable())box.addView(appRows.get(app).releasePage(),
+    new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(48)));
+  }
+ }
+ private TextView appBadge(LinearLayout box,int ink,int fill){
+  var badge=label("",14,ink,Typeface.BOLD);
+  badge.setBackground(background(fill,8));badge.setPadding(dp(8),dp(3),dp(8),dp(3));
+  badge.setVisibility(View.GONE);
+  var lp=new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,LayoutParams.WRAP_CONTENT);
+  lp.topMargin=dp(4);box.addView(badge,lp);
+  return badge;
+ }
+ private void paintApps(){
+  if(!screenActive||!showingApps)return;
+  for(var pair:appRows.entrySet()){
+   var item=pair.getKey();
+   if(!otherProjectsExpanded&&!AppCatalog.GROUPS.get(0).apps().contains(item))continue;
+   var row=pair.getValue();var state=downloads.state(item);
+   var installed=downloads.installed(item);
+   boolean update=installed!=null&&state.release()!=null&&AppRelease.hasUpdate(item,installed.versionName,state.release().tag());
+   row.installed().setVisibility(View.VISIBLE);
+   String installLabel=installed==null?"Не установлено":"✓ Установлено"+(installed.versionName==null?"":" · "+installed.versionName);
+   if(!installLabel.contentEquals(row.installed().getText())){
+    row.installed().setText(installLabel);
+    row.installed().setTextColor(installed==null?muted:readyText);
+    row.installed().setBackground(background(installed==null?card:readyBadge,8));
+   }
+   row.update().setVisibility(update?View.VISIBLE:View.GONE);
+   if(update)row.update().setText("↑ Обновление · "+state.release().tag());
+   String notice=state.notice();
+   row.note().setVisibility(notice==null?View.GONE:View.VISIBLE);
+   if(notice!=null)row.note().setText(notice);
+   boolean busy=state.busy()||downloads.downloading(item)||downloads.isWorking(item);
+   String title=busy?"Загрузка…":notice!=null&&notice.startsWith("✓ APK")?"Открыть загрузки":
+     update?"Скачать обновление":"Скачать APK";
+   row.action().setEnabled(!busy);row.action().setText(title);
+   row.releasePage().setVisibility(!busy&&state.offerReleasePage()?View.VISIBLE:View.GONE);
+   row.action().setContentDescription(item.name()+": "+title);
+  }
+ }
+ private void activateApp(AppCatalog.App item){
+  var state=downloads.state(item);
+  if(state.busy()||downloads.downloading(item)||downloads.isWorking(item))return;
+  if(state.notice()!=null&&state.notice().startsWith("✓ APK")){
+   try{startActivity(AppDownloads.downloadsScreen());}
+   catch(ActivityNotFoundException|SecurityException ex){
+    Toast.makeText(this,"Открой папку «Загрузки» в приложении «Файлы».",Toast.LENGTH_LONG).show();
+   }
+   return;
+  }
+  downloads.start(item);paintApps();
+ }
+ private void openAppPage(AppCatalog.App app){openExternalPage(app.link());}
+ private void openExternalPage(String link){
+  if(link==null)return;
+  Intent intent=new Intent(Intent.ACTION_VIEW,Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE);
+  try{startActivity(intent);}
+  catch(ActivityNotFoundException|SecurityException e){
+   Toast.makeText(this,"Не найдено приложение для открытия ссылки",Toast.LENGTH_LONG).show();
+  }
+ }
+ @Override public void onBackPressed(){
+  if(deck.isFlipping())return;
+  if(showingApps){deck.flip(false,()->showApps(false));return;}
+  super.onBackPressed();
+ }
+ private static String pretty(long bytes){
+  return bytes>=1_000_000_000L?String.format(new Locale("ru"),"%.2f ГБ",bytes/1e9):String.format(new Locale("ru"),"%.0f МБ",bytes/1e6);
+ }
+ private void activate(ModelCatalog.Pack p){
+  var prev=ModelDownloadService.task;
+  if(prev!=null&&!prev.finished){if(prev.pack==p)prev.cancelled.set(true);paint();return;}
+  if(store.ready(p))return;
+  if(android.os.Build.VERSION.SDK_INT>=33
+       && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED
+       && !getPreferences(MODE_PRIVATE).getBoolean("notification_asked",false)){
+   getPreferences(MODE_PRIVATE).edit().putBoolean("notification_asked",true).apply();
+   queued=p;requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},84);return;
+  }
+  begin(p);
+ }
+ private void begin(ModelCatalog.Pack p){
+  try{startForegroundService(new android.content.Intent(this,ModelDownloadService.class)
+      .setAction(ModelDownloadService.START).putExtra(ModelDownloadService.MODEL,p.id()));}
+  catch(IllegalStateException|SecurityException e){Toast.makeText(this,"Открой Мешочек и попробуй снова",Toast.LENGTH_LONG).show();}
+ }
+ @Override protected void onSaveInstanceState(Bundle b){
+  if(queued!=null)b.putString("queued",queued.id());
+  b.putBoolean("showing_apps",showingApps);
+  b.putBoolean("other_projects_expanded",otherProjectsExpanded);
+  b.putBoolean("other_models_expanded",otherModelsExpanded);
+  b.putInt("models_scroll",modelScreen.getScrollY());
+  b.putInt("apps_scroll",appScreen.getScrollY());
+  super.onSaveInstanceState(b);
+ }
+ @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
+  super.onRequestPermissionsResult(request,permissions,grants);
+  if(request==84&&queued!=null){var p=queued;queued=null;begin(p);}
+ }
+ private void paint(){
+  var t=ModelDownloadService.task;boolean busy=t!=null&&!t.finished;
+  for(var e:rows.entrySet()){
+   var p=e.getKey();var r=e.getValue();boolean thisTask=t!=null&&t.pack==p, ready=store.ready(p);
+   int badgeState=ready?android.view.View.VISIBLE:android.view.View.GONE;
+   if(r.installed().getVisibility()!=badgeState){
+    r.installed().setVisibility(badgeState);
+    r.box().setBackground(background(ready?readyCard:card,14));
+   }
+   r.progress().setVisibility(busy&&thisTask?android.view.View.VISIBLE:android.view.View.GONE);
+   if(thisTask)r.progress().setProgress(t.percent);
+   String status=ready?pretty(p.installedBytes())+" на устройстве":thisTask?
+       (busy?(t.cancelled.get()?"Отмена…":t.percent>=91&&p.speech()?"Проверяю и распаковываю…":"Загружаю · "+t.percent+"%"):t.error):null;
+   r.status().setVisibility(status==null?android.view.View.GONE:android.view.View.VISIBLE);
+   if(status!=null)r.status().setText(status);
+   r.button().setVisibility(ready?android.view.View.GONE:android.view.View.VISIBLE);
+   r.button().setEnabled(!busy||(thisTask&&!t.cancelled.get()));
+   r.button().setText(busy&&thisTask?"Отменить":thisTask&&t.error!=null?"Скачать ещё раз":"Скачать");
+  }
+ }
+ @Override protected void onStart(){super.onStart();screenActive=true;handler.post(ticker);}
+ @Override protected void onResume(){super.onResume();if(showingApps)refreshApps();}
+ @Override protected void onStop(){
+  screenActive=false;handler.removeCallbacks(appTicker);handler.removeCallbacks(ticker);super.onStop();
+ }
+}

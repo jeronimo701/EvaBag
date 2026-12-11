@@ -1,0 +1,29 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <uses-permission android:name="android.permission.INTERNET"/>
+ <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+ <permission android:name="ru.nanospora.evabag.permission.READ_MODELS" android:protectionLevel="signature"/>
+ <queries>
+  <package android:name="ru.nanospora.evashadow2"/>
+  <package android:name="ru.nanospora.evashadow.notebook"/>
+  <package android:name="app.evadocs.android"/>
+  <package android:name="app.evafiles.android"/>
+  <package android:name="app.neon.player"/>
+  <package android:name="ru.nanospora.fairykeyboard"/>
+  <package android:name="ru.j701.trips"/>
+  <package android:name="app.neon.torr"/>
+  <package android:name="app.jacred.mobile"/>
+  <package android:name="ru.ugol.projector"/>
+  <package android:name="app.shaderoutes"/>
+  <package android:name="dev.narayone.rooms.preview"/>
+  <package android:name="ru.apkcatalog"/>
+ </queries>
+ <application android:allowBackup="false" android:usesCleartextTraffic="false" android:label="Мешочек Евы" android:icon="@drawable/evabag_mark" android:theme="@style/BagTheme">
+  <activity android:name=".BagActivity" android:exported="true">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity>
+  <service android:name=".ModelDownloadService" android:exported="false" android:foregroundServiceType="dataSync" android:stopWithTask="false"/>
+  <provider android:name=".ModelsProvider" android:authorities="ru.nanospora.evabag.models" android:exported="true" android:readPermission="ru.nanospora.evabag.permission.READ_MODELS" android:writePermission="ru.nanospora.evabag.permission.READ_MODELS" android:grantUriPermissions="false"/>
+ </application>
+</manifest>

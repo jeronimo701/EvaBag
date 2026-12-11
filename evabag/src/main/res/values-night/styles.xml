@@ -1,0 +1,1 @@
+<resources><style name="BagTheme" parent="android:style/Theme.Material.NoActionBar"><item name="android:colorAccent">#D2B2FF</item><item name="android:windowBackground">#181422</item><item name="android:statusBarColor">#181422</item><item name="android:navigationBarColor">#181422</item></style></resources>
