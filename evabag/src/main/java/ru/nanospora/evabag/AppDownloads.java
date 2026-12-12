@@ -1,7 +1,6 @@
 package ru.nanospora.evabag;
 
 import android.app.DownloadManager;
-import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -12,7 +11,6 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.provider.MediaStore;
 import org.json.JSONObject;
 import java.io.File;
 import java.io.IOException;
@@ -24,7 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** APK transfer is isolated from model downloads. The app never launches the package installer. */
+/** APK transfer is isolated from model downloads. The system package installer always asks for consent. */
 final class AppDownloads {
  private static final long REFRESH_MS=300_000L;
  private static final String APK="application/vnd.android.package-archive";
@@ -77,7 +75,7 @@ final class AppDownloads {
     var info=AppRelease.latest(item);
     if(!isWorking(item)&&!downloading(item))change(item,info,SystemClock.elapsedRealtime(),null,false);
    }catch(Exception failure){
-    if(!isWorking(item)&&!downloading(item))change(item,null,SystemClock.elapsedRealtime(),"Не удалось проверить релиз GitHub",false,Problem.RELEASE);
+    if(!isWorking(item)&&!downloading(item))change(item,null,SystemClock.elapsedRealtime(),releaseNotice(failure),false,Problem.RELEASE);
    }finally{checking.remove(item.repo());}
   });
  }
@@ -93,7 +91,12 @@ final class AppDownloads {
    AppRelease.BuildInfo asset;
    try{asset=AppRelease.latest(item);}
    catch(Exception failure){
-    change(item,null,now,"Не удалось проверить релиз GitHub.",false,Problem.RELEASE);
+    change(item,null,now,releaseNotice(failure),false,Problem.RELEASE);
+    return;
+   }
+   PackageInfo present=installed(item);
+   if(present!=null&&AppRelease.installedIsNewer(item,present.versionName,asset.tag())){
+    change(item,asset,now,"На устройстве уже более новая версия. Старый APK не скачиваю.",false);
     return;
    }
    try{
@@ -146,12 +149,19 @@ final class AppDownloads {
     File folder=app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
     if(folder==null)throw new IOException("storage unavailable");
     File file=new File(folder,job.stored());
-    validate(file,job.asset(),item);
-    // Only the verified file goes to shared Downloads. File Manager can open it with Android consent.
-    export(file,job.asset().filename());
-    manager.remove(job.id());
-    ledger.edit().remove("job:"+item.repo()).commit();
-    change(item,job.asset(),now,"✓ APK в папке «Загрузки»",false);
+    File directory=VerifiedApkProvider.directory(app);
+    if(!directory.isDirectory()&&!directory.mkdirs())throw new IOException("private storage unavailable");
+    File target=new File(directory,job.stored());
+    try{
+     Files.copy(file.toPath(),target.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+     validate(target,job.asset(),item);
+     String old=ledger.getString("ready:"+item.repo(),null);
+     if(!ledger.edit().remove("job:"+item.repo()).putString("ready:"+item.repo(),job.stored())
+       .putBoolean("offer:"+item.repo(),true).commit())throw new IOException("could not save verified package");
+     if(VerifiedApkProvider.safeName(old)&&!job.stored().equals(old))new File(directory,old).delete();
+    }catch(Exception failure){target.delete();throw failure;}
+    try{manager.remove(job.id());}catch(RuntimeException ignored){}
+    change(item,job.asset(),now,"✓ APK проверен. Подтверди установку в Android.",false);
    }catch(Exception failure){
     if(job!=null)try{manager.remove(job.id());}catch(RuntimeException ignored){}
     ledger.edit().remove("job:"+item.repo()).apply();
@@ -173,6 +183,10 @@ final class AppDownloads {
   byte[] hash=digest.digest();
   var expected=new byte[32];for(int i=0;i<32;i++)expected[i]=(byte)Integer.parseInt(asset.sha().substring(i*2,i*2+2),16);
   if(!MessageDigest.isEqual(hash,expected))throw new IOException("wrong SHA");
+  try(var zip=new java.util.zip.ZipFile(file)){
+   if(!AppRelease.nativeAbisCompatible(zip,android.os.Build.SUPPORTED_ABIS))
+    throw new IOException("incompatible APK ABI");
+  }
   var pm=app.getPackageManager();
   var pkg=pm.getPackageArchiveInfo(file.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
   if(pkg==null||!item.packageName().equals(pkg.packageName)||pkg.signingInfo==null)throw new IOException("wrong package/signature");
@@ -189,27 +203,38 @@ final class AppDownloads {
    }
   }catch(PackageManager.NameNotFoundException ignored){}
  }
- private void export(File file,String name)throws IOException{
-  var resolver=app.getContentResolver();
-  var values=new ContentValues();
-  values.put(MediaStore.Downloads.DISPLAY_NAME,name);
-  values.put(MediaStore.Downloads.MIME_TYPE,APK);
-  values.put(MediaStore.Downloads.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS);
-  values.put(MediaStore.Downloads.IS_PENDING,1);
-  Uri target=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);
-  if(target==null)throw new IOException("Downloads unavailable");
-  boolean ok=false;
-  try{
-   try(var src=Files.newInputStream(file.toPath());var out=resolver.openOutputStream(target,"w")){
-    if(out==null)throw new IOException("Downloads unavailable");
-    byte[] buf=new byte[128*1024];for(int n;(n=src.read(buf))!=-1;)out.write(buf,0,n);
-   }
-   values.clear();values.put(MediaStore.Downloads.IS_PENDING,0);
-   if(resolver.update(target,values,null,null)!=1)throw new IOException("could not save APK");
-   ok=true;
-  }finally{if(!ok)resolver.delete(target,null,null);}
+ boolean hasReady(AppCatalog.App item){
+  String name=ledger.getString("ready:"+item.repo(),null);
+  return VerifiedApkProvider.safeName(name)&&new File(VerifiedApkProvider.directory(app),name).isFile();
  }
- static Intent downloadsScreen(){return new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS);}
+ Uri readyApk(AppCatalog.App item) {
+  String name=ledger.getString("ready:"+item.repo(),null);
+  if(!VerifiedApkProvider.safeName(name))return null;
+  File apk=new File(VerifiedApkProvider.directory(app),name);
+  if(!apk.isFile()){
+   ledger.edit().remove("ready:"+item.repo()).remove("offer:"+item.repo()).apply();
+   return null;
+  }
+  var pkg=app.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(),0);
+  var current=installed(item);
+  if(pkg==null||!item.packageName().equals(pkg.packageName)
+      ||current!=null&&current.getLongVersionCode()>pkg.getLongVersionCode()){
+   ledger.edit().remove("ready:"+item.repo()).remove("offer:"+item.repo()).apply();
+   apk.delete();return null;
+  }
+  return new Uri.Builder().scheme("content").authority(app.getPackageName()+".verified-apk")
+    .appendPath(name).build();
+ }
+ boolean takeOffer(AppCatalog.App item){
+  String key="offer:"+item.repo();
+  if(!ledger.getBoolean(key,false))return false;
+  return ledger.edit().remove(key).commit();
+ }
+ private static String releaseNotice(Exception failure){
+  if(failure instanceof AppRelease.NoCompatibleAndroidRelease)return "Нет стабильного APK для архитектуры устройства.";
+  if(failure instanceof AppRelease.NoStableAndroidRelease)return "Нет подходящего стабильного APK в релизах GitHub.";
+  return "Не удалось проверить релиз GitHub.";
+ }
  private static final class OlderBuild extends IOException{}
  private static final class OtherSigner extends IOException{}
 }

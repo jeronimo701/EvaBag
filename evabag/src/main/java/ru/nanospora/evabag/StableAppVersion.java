@@ -21,28 +21,27 @@ final class StableAppVersion {
     }
 
     static boolean hasUpdate(String installedVersion, String stableTag) {
-        // Deliberately do not guess what missing components or vendor-specific suffixes mean.
-        if (installedVersion == null || stableTag == null) {
-            return false;
-        }
+        return installedToStable(installedVersion, stableTag) < 0;
+    }
+
+    static boolean installedIsNewer(String installedVersion, String stableTag) {
+        return installedToStable(installedVersion, stableTag) > 0;
+    }
+
+    private static int installedToStable(String installedVersion, String stableTag) {
+        // Unknown naming is neither an update nor a downgrade; verify versionCode at install time.
+        if (installedVersion == null || stableTag == null) return 0;
         Matcher installed = INSTALLED.matcher(installedVersion);
         Matcher available = STABLE.matcher(stableTag);
-        if (!installed.matches() || !available.matches()) {
-            return false;
-        }
+        if (!installed.matches() || !available.matches()) return 0;
         for (int i = 1; i <= 3; i++) {
             String current = installed.group(i);
             String latest = available.group(i);
-            // No integer parsing, so even very large components can be compared exactly.
-            int order = Integer.compare(latest.length(), current.length());
-            if (order == 0) {
-                order = latest.compareTo(current);
-            }
-            if (order != 0) {
-                return order > 0;
-            }
+            int order = Integer.compare(current.length(), latest.length());
+            if (order == 0) order = current.compareTo(latest);
+            if (order != 0) return order;
         }
-        // Build metadata is ignored; a release outranks a prerelease at the same core version.
-        return installed.group(4) != null;
+        // Ignore build metadata; a stable release outranks a prerelease at the same core.
+        return installed.group(4) == null ? 0 : -1;
     }
 }

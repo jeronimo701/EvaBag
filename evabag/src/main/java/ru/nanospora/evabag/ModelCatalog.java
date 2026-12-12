@@ -21,6 +21,7 @@ final class ModelCatalog {
   String use=switch(id){
    case "lfm-350m" -> "Самая лёгкая текстовая модель в каталоге. Для коротких простых ответов, когда важны размер и нагрузка.";
    case "lfm-12b" -> "Компактная модель для короткого офлайн-чата. Выбирай, если хочется попробовать Liquid и не скачивать крупную модель.";
+   case "lfm3-17b" -> "Экспериментальная модель Liquid AI для сравнения стилей и перевода. Текущим Тени и Лапкам понадобится обновление движка. Лицензия: LFM Open License 1.0.";
    case "qwen-08b" -> "Лёгкий вариант для коротких фраз. Подходит для простых правок, но сложные стили и перевод лучше перепроверять.";
    case "qwen-2b" -> "Рекомендую для стилей и перевода RU ↔ EN. Разумный баланс размера и качества для повседневной работы.";
    case "qwen-4b" -> "Самая крупная Qwen в каталоге. Для более сложных запросов, если на телефоне хватает памяти и устраивает задержка.";
@@ -36,6 +37,7 @@ final class ModelCatalog {
    speech("gigaam-v3-punct","GigaAM v3 · с пунктуацией","Русская диктовка с заглавными буквами и знаками препинания","https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16.tar.bz2",170197019L,"f9620a0099019c6afcee26525ef9ed3297fa50dd5691c1902af0c948fc1a470b",new String[]{"encoder.int8.onnx","decoder.onnx","joiner.onnx","tokens.txt"},new long[]{224570820L,4600132L,2712896L,13354L},new String[]{"369f35a71bf288d3b8e0391fabd8dba5f2314088d440bca474056b7b4b6e66bf","38fc7475443ea2a26f63211ca350f73ac50fff824ab7a3876ee2bd610c53bbc4","602ff7017a93311aad34df1437c8d7f49911353c13d6eae7a6ee7b041339465c","39abae20e692998290c574e606f11a9edef2902a1995463fcff63d1490cf22b7"}),
    llm("lfm-350m","Liquid LFM2 350M · 219 МБ","LiquidAI/LFM2-350M-GGUF","8fdc9d526b7ed346b19257551b05816c7912ecc2","LFM2-350M-Q4_0.gguf",219306944L,"8e3ebc1c608dc8683adf8c3b3e6a40e2f4eab22aa33b908bff2ac03a1c16d796"),
    llm("lfm-12b","Liquid LFM2.5 1,2B · 696 МБ","LiquidAI/LFM2.5-1.2B-Instruct-GGUF","8ed288026e23958ad9dfa92d53ed773a8eee7125","LFM2.5-1.2B-Instruct-Q4_0.gguf",695751488L,"2ea801949d760cdf1a2cc04a54262c22c3c0c54f0769d57760c9adeb0e59233f"),
+   llm("lfm3-17b","Liquid LFM3 1,7B · 1,10 ГБ","LiquidAI/LFM3-1.7B-GGUF","b3f2ae5d73cd3c91bf40e8ba752c648aa05dffdf","LFM3-1.7B-Q4_K_M.gguf",1099627808L,"3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4"),
    llm("qwen-4b","Qwen3.5 4B · 3,03 ГБ","ggml-org/Qwen3.5-4B-GGUF","8d43d974efc48399cb58957ad49c8b26bf5a109c","Qwen3.5-4B-Q4_K_M.gguf",3032091584L,"217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14"),
    llm("qwen-2b","Qwen3.5 2B · 1,30 ГБ","bartowski/Qwen_Qwen3.5-2B-GGUF","7d26695454df6de5fbcce2e58681e62dae06ce43","Qwen_Qwen3.5-2B-Q4_0.gguf",1296764000L,"91c102fc9a86de80e427057ee938e1e34fcaf3bba956b7296e252406e05f36f6"),
    llm("qwen-08b","Qwen3.5 0,8B · 563 МБ","ggml-org/Qwen3.5-0.8B-GGUF","4c11520cef475dd40ed72ec4a1e68b26721bd769","Qwen3.5-0.8B-Q4_0.gguf",563036064L,"57d1997790d1744fba5b40a7317df71ea5e2acee28c47e78f0cce39c0703f8cf")

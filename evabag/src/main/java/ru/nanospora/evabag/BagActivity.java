@@ -26,6 +26,9 @@ public final class BagActivity extends Activity {
  private final LinkedHashMap<AppCatalog.App,AppRow> appRows=new LinkedHashMap<>();
  private record AppRow(TextView installed,TextView update,TextView note,Button action,Button releasePage){}
  private AppDownloads downloads;
+ private static final int ENABLE_INSTALLS=2237,INSTALL_APK=2238;
+ private String pendingInstallRepo;
+ private boolean installerOpen,resumed;
  private boolean screenActive,otherProjectsExpanded,otherModelsExpanded;
  private Button otherProjectsToggle;
  private LinearLayout otherProjectsContent;
@@ -53,6 +56,8 @@ public final class BagActivity extends Activity {
   store=new PackStore(getNoBackupFilesDir());
   downloads=new AppDownloads(this,this::paintApps);
   if(state!=null){
+   pendingInstallRepo=state.getString("pending_install_repo");
+   installerOpen=state.getBoolean("installer_open");
    queued=ModelCatalog.find(state.getString("queued"));
    otherProjectsExpanded=state.getBoolean("other_projects_expanded");
    otherModelsExpanded=state.getBoolean("other_models_expanded");
@@ -165,7 +170,7 @@ public final class BagActivity extends Activity {
   LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);
   col.setPadding(dp(18),0,dp(18),dp(28));
   scroll.addView(col,new ScrollView.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
-  var tip=label("Тап по приложению скачивает стабильный APK. После проверки файл появится в «Загрузках». Установку подтверждаешь сам.",15,muted,Typeface.NORMAL);
+  var tip=label("Тап по приложению скачивает стабильный APK с GitHub. После проверки откроется установщик Android. Установку подтверждаешь сам.",15,muted,Typeface.NORMAL);
   tip.setPadding(0,dp(6),0,dp(12));col.addView(tip);
   var core=AppCatalog.GROUPS.get(0);addApps(col,core.title(),core.apps());
   otherProjectsToggle=accordionButton();
@@ -242,7 +247,34 @@ public final class BagActivity extends Activity {
    box.addView(b,new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(48)));
    if(app.downloadable())box.addView(appRows.get(app).releasePage(),
     new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(48)));
+   if(app.canTrack()){
+    var track=trackingButton(app);
+    var trackLp=new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(48));
+     trackLp.bottomMargin=dp(5);
+    box.addView(track,trackLp);
+   }
   }
+ }
+ private Button trackingButton(AppCatalog.App app){
+  var track=new Button(this,null,android.R.attr.borderlessButtonStyle);
+  track.setAllCaps(false);
+  track.setText("Добавить в Obtainium  ↗");
+  track.setContentDescription(app.name()+": добавить в Obtainium");
+  track.setTextColor(accent);track.setTextSize(13);
+  track.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+  track.setMinimumWidth(0);track.setMinWidth(0);
+  track.setMinHeight(dp(48));
+  track.setGravity(android.view.Gravity.CENTER_VERTICAL|android.view.Gravity.START);
+  track.setBackgroundTintList(null);
+  var body=background((accent&0x00ffffff)|0x16000000,12);
+  body.setStroke(dp(1),(accent&0x00ffffff)|0x42000000);
+  var ripple=new android.graphics.drawable.RippleDrawable(
+      android.content.res.ColorStateList.valueOf((accent&0x00ffffff)|0x35000000),
+      body,background(0xffffffff,12));
+  track.setBackground(new android.graphics.drawable.InsetDrawable(ripple,0,dp(5),0,dp(5)));
+  track.setPadding(dp(13),0,dp(13),0);
+  track.setOnClickListener(v->trackInObtainium(app));
+  return track;
  }
  private TextView appBadge(LinearLayout box,int ink,int fill){
   var badge=label("",14,ink,Typeface.BOLD);
@@ -273,24 +305,79 @@ public final class BagActivity extends Activity {
    row.note().setVisibility(notice==null?View.GONE:View.VISIBLE);
    if(notice!=null)row.note().setText(notice);
    boolean busy=state.busy()||downloads.downloading(item)||downloads.isWorking(item);
-   String title=busy?"Загрузка…":notice!=null&&notice.startsWith("✓ APK")?"Открыть загрузки":
+   String title=busy?"Загрузка…":downloads.hasReady(item)?"Установить проверенный APK":
      update?"Скачать обновление":"Скачать APK";
    row.action().setEnabled(!busy);row.action().setText(title);
    row.releasePage().setVisibility(!busy&&state.offerReleasePage()?View.VISIBLE:View.GONE);
    row.action().setContentDescription(item.name()+": "+title);
   }
+  offerInstaller();
  }
  private void activateApp(AppCatalog.App item){
   var state=downloads.state(item);
   if(state.busy()||downloads.downloading(item)||downloads.isWorking(item))return;
-  if(state.notice()!=null&&state.notice().startsWith("✓ APK")){
-   try{startActivity(AppDownloads.downloadsScreen());}
-   catch(ActivityNotFoundException|SecurityException ex){
-    Toast.makeText(this,"Открой папку «Загрузки» в приложении «Файлы».",Toast.LENGTH_LONG).show();
-   }
-   return;
-  }
+  var ready=downloads.readyApk(item);
+  if(ready!=null){downloads.takeOffer(item);installApp(item,ready);return;}
   downloads.start(item);paintApps();
+ }
+ private void trackInObtainium(AppCatalog.App item){
+  if(!item.canTrack())return;
+  var deep=new Uri.Builder().scheme("obtainium").authority("add").appendQueryParameter("url",item.repositoryPage()).build();
+  var intent=new Intent(Intent.ACTION_VIEW,deep).setPackage(AppCatalog.OBTAINIUM_PACKAGE);
+  try{startActivity(intent);}
+  catch(ActivityNotFoundException|SecurityException ex){
+   new android.app.AlertDialog.Builder(this).setTitle("Obtainium не установлен")
+    .setMessage("Скачай официальную версию. После установки снова нажми «Добавить в Obtainium».")
+    .setPositiveButton("Скачать Obtainium",(d,which)->activateApp(AppCatalog.OBTAINIUM))
+    .setNegativeButton(android.R.string.cancel,null).show();
+  }
+ }
+ private void offerInstaller(){
+  if(!resumed||!hasWindowFocus()||pendingInstallRepo!=null||installerOpen||isFinishing())return;
+  for(var item:appRows.keySet())if(downloads.takeOffer(item)){
+   var uri=downloads.readyApk(item);
+   if(uri!=null){installApp(item,uri);return;}
+  }
+ }
+ private void installApp(AppCatalog.App item,Uri uri){
+  if(pendingInstallRepo!=null||installerOpen)return;
+  try{
+   var pm=getPackageManager();
+   if(!pm.canRequestPackageInstalls()){
+    pendingInstallRepo=item.repo();
+    var settings=new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName()));
+    startActivityForResult(settings,ENABLE_INSTALLS);
+    return;
+   }
+   var intent=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,VerifiedApkProvider.APK)
+    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+   var resolved=pm.resolveActivity(intent,android.content.pm.PackageManager.MATCH_DEFAULT_ONLY|android.content.pm.PackageManager.MATCH_SYSTEM_ONLY);
+   if(resolved==null||resolved.activityInfo==null)throw new ActivityNotFoundException();
+   intent.setClassName(resolved.activityInfo.packageName,resolved.activityInfo.name);
+   intent.setClipData(android.content.ClipData.newRawUri("APK",uri));
+   installerOpen=true;
+   startActivityForResult(intent,INSTALL_APK);
+  }catch(ActivityNotFoundException|SecurityException ex){
+   pendingInstallRepo=null;installerOpen=false;
+   Toast.makeText(this,"Не удалось открыть системный установщик. APK сохранён, можно повторить.",Toast.LENGTH_LONG).show();
+  }
+ }
+ @Override protected void onActivityResult(int request,int result,Intent data){
+  super.onActivityResult(request,result,data);
+  if(request==ENABLE_INSTALLS){
+   String repo=pendingInstallRepo;pendingInstallRepo=null;
+   if(repo!=null&&getPackageManager().canRequestPackageInstalls()){
+    for(var item:appRows.keySet())if(repo.equals(item.repo())){
+     var uri=downloads.readyApk(item);
+     if(uri!=null){installApp(item,uri);return;}
+    }
+   }else if(repo!=null){
+    Toast.makeText(this,"Установка не разрешена. Проверенный APK сохранён.",Toast.LENGTH_LONG).show();
+   }
+   paintApps();
+  }else if(request==INSTALL_APK){
+   installerOpen=false;refreshApps();
+  }
  }
  private void openAppPage(AppCatalog.App app){openExternalPage(app.link());}
  private void openExternalPage(String link){
@@ -333,6 +420,8 @@ public final class BagActivity extends Activity {
   b.putBoolean("other_models_expanded",otherModelsExpanded);
   b.putInt("models_scroll",modelScreen.getScrollY());
   b.putInt("apps_scroll",appScreen.getScrollY());
+  b.putString("pending_install_repo",pendingInstallRepo);
+  b.putBoolean("installer_open",installerOpen);
   super.onSaveInstanceState(b);
  }
  @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
@@ -360,7 +449,8 @@ public final class BagActivity extends Activity {
   }
  }
  @Override protected void onStart(){super.onStart();screenActive=true;handler.post(ticker);}
- @Override protected void onResume(){super.onResume();if(showingApps)refreshApps();}
+ @Override protected void onResume(){super.onResume();resumed=true;if(showingApps)refreshApps();}
+ @Override protected void onPause(){resumed=false;super.onPause();}
  @Override protected void onStop(){
   screenActive=false;handler.removeCallbacks(appTicker);handler.removeCallbacks(ticker);super.onStop();
  }

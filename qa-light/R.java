@@ -1,0 +1,1 @@
+package ru.nanospora.evabag;final class R { static final class drawable { static final int evabag_mark=1; }}

@@ -4,7 +4,10 @@
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
  <permission android:name="ru.nanospora.evabag.permission.READ_MODELS" android:protectionLevel="signature"/>
+ <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
  <queries>
+  <package android:name="dev.imranr.obtainium"/>
+  <intent><action android:name="android.intent.action.VIEW"/><data android:mimeType="application/vnd.android.package-archive"/></intent>
   <package android:name="ru.nanospora.evashadow2"/>
   <package android:name="ru.nanospora.evashadow.notebook"/>
   <package android:name="app.evadocs.android"/>
@@ -19,11 +22,12 @@
   <package android:name="dev.narayone.rooms.preview"/>
   <package android:name="ru.apkcatalog"/>
  </queries>
- <application android:allowBackup="false" android:usesCleartextTraffic="false" android:label="Мешочек Евы" android:icon="@drawable/evabag_mark" android:theme="@style/BagTheme">
+ <application android:allowBackup="false" android:usesCleartextTraffic="false" android:label="Мешочек Евы" android:icon="@mipmap/eva_bag_m4_launcher" android:roundIcon="@mipmap/eva_bag_m4_launcher" android:theme="@style/BagTheme">
   <activity android:name=".BagActivity" android:exported="true">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>
   <service android:name=".ModelDownloadService" android:exported="false" android:foregroundServiceType="dataSync" android:stopWithTask="false"/>
+  <provider android:name=".VerifiedApkProvider" android:authorities="${applicationId}.verified-apk" android:exported="false" android:grantUriPermissions="true"/>
   <provider android:name=".ModelsProvider" android:authorities="ru.nanospora.evabag.models" android:exported="true" android:readPermission="ru.nanospora.evabag.permission.READ_MODELS" android:writePermission="ru.nanospora.evabag.permission.READ_MODELS" android:grantUriPermissions="false"/>
  </application>
 </manifest>

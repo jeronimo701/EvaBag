@@ -4,7 +4,7 @@
 
 **Общие офлайн-модели и приложения Евы в одном месте.**
 
-[Скачать 0.1.0](https://github.com/jeronimo701/EvaBag/releases/tag/v0.1.0) · [Все выпуски](https://github.com/jeronimo701/EvaBag/releases)
+[Скачать 1.0.3](https://github.com/jeronimo701/EvaBag/releases/tag/v1.0.3) · [Все выпуски](https://github.com/jeronimo701/EvaBag/releases)
 
 Выберите, что скачать: речевую модель для диктовки или чат-модель для дополнительных функций. Совместимые приложения используют общие файлы, чтобы не хранить несколько одинаковых копий.
 
