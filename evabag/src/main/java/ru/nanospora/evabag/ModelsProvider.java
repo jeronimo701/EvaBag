@@ -12,7 +12,8 @@ import java.util.ArrayList;
 import java.util.Set;
 
 public final class ModelsProvider extends ContentProvider {
- private static final Set<String> CLIENTS=Set.of("ru.nanospora.fairykeyboard","ru.nanospora.evashadow2","ru.nanospora.evashadow.notebook");
+ private static final String SHADOW_DESK="ru.nanospora.evainbox";
+ private static final Set<String> CLIENTS=Set.of(SHADOW_DESK,"ru.nanospora.fairykeyboard","ru.nanospora.evashadow2","ru.nanospora.evashadow.notebook");
  @Override public boolean onCreate(){return true;}
  private Context requireVerifiedClient(){
   Context ctx=requireContext();
@@ -25,12 +26,19 @@ public final class ModelsProvider extends ContentProvider {
  }
  @Override public Bundle call(String method,String arg,Bundle extras){
   Context ctx=requireVerifiedClient();
-  boolean speech="list_ready_speech_v1".equals(method);
-  if((!speech&&!"list_ready_llm_v1".equals(method))||arg!=null
-       ||(extras!=null&&!extras.isEmpty()))return Bundle.EMPTY;
+  if(SHADOW_DESK.equals(getCallingPackage())&&!"list_ready_embeddings_v1".equals(method))return Bundle.EMPTY;
+  if(arg!=null||(extras!=null&&!extras.isEmpty()))return Bundle.EMPTY;
   var store=new PackStore(ctx.getNoBackupFilesDir());
   var ready=new ArrayList<String>();
-  for(var p:ModelCatalog.all)if(p.speech()==speech&&store.ready(p))ready.add(p.id());
+  for(var p:ModelCatalog.all){
+   boolean matches=switch(method){
+    case "list_ready_speech_v1" -> p.speech();
+    case "list_ready_llm_v1" -> !p.speech()&&!p.embeddings();
+    case "list_ready_embeddings_v1" -> p.embeddings();
+    default -> false;
+   };
+   if(matches&&store.ready(p))ready.add(p.id());
+  }
   var result=new Bundle();
   result.putStringArrayList("ready_ids",ready);
   return result;
@@ -42,7 +50,7 @@ public final class ModelsProvider extends ContentProvider {
    throw new FileNotFoundException("Model not found");
   var p=ModelCatalog.find(path.get(1));
   var store=new PackStore(ctx.getNoBackupFilesDir());
-  if(p==null||!store.ready(p))throw new FileNotFoundException("Model not installed");
+  if(p==null||(SHADOW_DESK.equals(getCallingPackage())&&!p.embeddings())||!store.ready(p))throw new FileNotFoundException("Model not installed");
   for(var part:p.parts())if(part.name().equals(path.get(2)))return ParcelFileDescriptor.open(store.file(p,part),ParcelFileDescriptor.MODE_READ_ONLY);
   throw new FileNotFoundException("Model component not found");
  }

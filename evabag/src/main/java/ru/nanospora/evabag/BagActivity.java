@@ -87,7 +87,7 @@ public final class BagActivity extends Activity {
   tip.setPadding(0,dp(6),0,dp(12));col.addView(tip);
   var otherModelsContent=new LinearLayout(this);
   otherModelsContent.setOrientation(LinearLayout.VERTICAL);
-  for(int group=0;group<3;group++){
+  for(int group=0;group<4;group++){
    if(group==1){
     var toggle=accordionButton();
     toggle.setOnClickListener(v->{
@@ -99,9 +99,9 @@ public final class BagActivity extends Activity {
     paintAccordion(toggle,otherModelsContent,"Другие модели",otherModelsExpanded);
    }
    var section=group==0?col:otherModelsContent;
-   var title=label(group==0?"Рекомендуем":group==1?"Модели речи":"Модели текста",19,accent,Typeface.BOLD);
+   var title=label(group==0?"Рекомендуем":group==1?"Модели речи":group==2?"Модели текста":"Модели поиска",19,accent,Typeface.BOLD);
    title.setPadding(0,dp(11),0,dp(8));section.addView(title);
-   for(var p:ModelCatalog.all)if(group==0?recommended(p):!recommended(p)&&p.speech()==(group==1)){
+   for(var p:ModelCatalog.all)if(group==0?recommended(p):!recommended(p)&&(group==3?p.embeddings():!p.embeddings()&&p.speech()==(group==1))){
     LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
     box.setPadding(dp(14),dp(12),dp(14),dp(9));box.setBackground(background(card,14));
     var lp=new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT);lp.bottomMargin=dp(8);section.addView(box,lp);
@@ -291,7 +291,11 @@ public final class BagActivity extends Activity {
    if(!otherProjectsExpanded&&!AppCatalog.GROUPS.get(0).apps().contains(item))continue;
    var row=pair.getValue();var state=downloads.state(item);
    var installed=downloads.installed(item);
-   boolean update=installed!=null&&state.release()!=null&&AppRelease.hasUpdate(item,installed.versionName,state.release().tag());
+   var release=state.release();
+   var relation=installed==null||release==null?StableAppVersion.Relation.UNKNOWN:
+     AppRelease.relation(item,installed.versionName,release.tag());
+   boolean update=relation==StableAppVersion.Relation.UPDATE;
+   boolean localNewer=relation==StableAppVersion.Relation.LOCAL_NEWER;
    row.installed().setVisibility(View.VISIBLE);
    String installLabel=installed==null?"Не установлено":"✓ Установлено"+(installed.versionName==null?"":" · "+installed.versionName);
    if(!installLabel.contentEquals(row.installed().getText())){
@@ -299,16 +303,24 @@ public final class BagActivity extends Activity {
     row.installed().setTextColor(installed==null?muted:readyText);
     row.installed().setBackground(background(installed==null?card:readyBadge,8));
    }
-   row.update().setVisibility(update?View.VISIBLE:View.GONE);
-   if(update)row.update().setText("↑ Обновление · "+state.release().tag());
+   String releaseLabel=release==null?null:switch(relation){
+    case UPDATE -> "↑ Обновление · "+release.tag();
+    case CURRENT -> "Версии совпадают · "+release.tag();
+    case LOCAL_NEWER -> "На устройстве новее · в GitHub "+release.tag();
+    case UNKNOWN -> installed==null?"Релиз GitHub · "+release.tag():
+      "Релиз GitHub · "+release.tag()+" · не удалось сравнить";
+   };
+   row.update().setVisibility(releaseLabel==null?View.GONE:View.VISIBLE);
+   if(releaseLabel!=null&&!releaseLabel.contentEquals(row.update().getText()))
+    row.update().setText(releaseLabel);
    String notice=state.notice();
    row.note().setVisibility(notice==null?View.GONE:View.VISIBLE);
    if(notice!=null)row.note().setText(notice);
    boolean busy=state.busy()||downloads.downloading(item)||downloads.isWorking(item);
    String title=busy?"Загрузка…":downloads.hasReady(item)?"Установить проверенный APK":
-     update?"Скачать обновление":"Скачать APK";
+     update?"Скачать обновление":localNewer?"Проверить ещё раз":"Скачать APK";
    row.action().setEnabled(!busy);row.action().setText(title);
-   row.releasePage().setVisibility(!busy&&state.offerReleasePage()?View.VISIBLE:View.GONE);
+   row.releasePage().setVisibility(!busy&&(state.offerReleasePage()||localNewer)?View.VISIBLE:View.GONE);
    row.action().setContentDescription(item.name()+": "+title);
   }
   offerInstaller();
@@ -445,7 +457,7 @@ public final class BagActivity extends Activity {
    if(status!=null)r.status().setText(status);
    r.button().setVisibility(ready?android.view.View.GONE:android.view.View.VISIBLE);
    r.button().setEnabled(!busy||(thisTask&&!t.cancelled.get()));
-   r.button().setText(busy&&thisTask?"Отменить":thisTask&&t.error!=null?"Скачать ещё раз":"Скачать");
+   r.button().setText(busy&&thisTask?"Отменить":p.embeddings()&&store.hasPartial(p)?"Продолжить":thisTask&&t.error!=null?"Скачать ещё раз":"Скачать");
   }
  }
  @Override protected void onStart(){super.onStart();screenActive=true;handler.post(ticker);}

@@ -6,6 +6,8 @@ import java.net.URI;
 final class ModelCatalog {
  record Part(String name, long length, String sha) {}
  record Pack(String id, String label, String summary, URI url, long bytes, String sha, List<Part> parts, boolean speech) {
+  boolean embeddings(){return parts.size()>1&&!speech;}
+  URI partUrl(Part part){return url.resolve(part.name());}
   long installedBytes(){ return parts.stream().mapToLong(Part::length).sum(); }
  }
  static List<Pack> all;
@@ -29,8 +31,17 @@ final class ModelCatalog {
   };
   return new Pack(id,label,use,URI.create("https://huggingface.co/"+repo+"/resolve/"+rev+"/"+name),bytes,sha,List.of(new Part(name,bytes,sha)),false);
  }
+ private static Pack embeddingGemma(){
+  var source=URI.create("https://huggingface.co/ggml-org/embeddinggemma-2-GGUF/resolve/6ea3e3a309d12a4779cfda98b8c19800d2d5da71/");
+  var text=new Part("embeddinggemma-2-Q8_0.gguf",309855456L,"2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135");
+  var media=new Part("mmproj-embeddinggemma-2-Q8_0.gguf",554821056L,"0531309472a6bc6f4b146c3736eee7795ec9db1903c25490d3c937490cef6dd8");
+  return new Pack("embeddinggemma-2-q8","EmbeddingGemma 2 Q8 · 865 МБ",
+      "Для поиска по смыслу: модель и модуль для медиа. Мешочек скачивает их и хранит локально, но сам поиск не запускает.",
+      source,text.length()+media.length(),text.sha(),List.of(text,media),false);
+ }
  static {
   all=List.of(
+   embeddingGemma(),
    speech("gigaam-v4-ru-en","GigaAM v4 · русский и английский","Рекомендую для Лапок: диктовка на русском и английском с пунктуацией","https://github.com/AndyShaman/BYDMate/releases/download/asr-gigaam-v4/sherpa-onnx-nemo-ctc-gigaam-v4-ru-en-int8.tar.bz2",160261337L,"6191bd6a3f666b4cdeb449d7629b08875de0aaf40afd512426fc27a31b3d064e",new String[]{"model.int8.onnx","tokens.txt"},new long[]{240292346L,841L},new String[]{"17667dcd9f5244a6b58fed7c15882e287ae883b609a03b6b6c2485e7e45560ac","4d2eff5a043cc91a9b42a58640acffd9081465067c300250dd261828b0cb6e86"}),
    speech("gigaam-v3","GigaAM v3","Русские команды и простой текст; не расставляет знаки препинания","https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-ctc-giga-am-v3-russian-2025-12-16.tar.bz2",163286197L,"e1291d704460cab4a01716081170c86c12f6b15338a1534f71cc5956922adb52",new String[]{"model.int8.onnx","tokens.txt"},new long[]{224721476L,196L},new String[]{"f86ebfa0429ced91be6054fc344827e9c6c2572f3c318416cd974b06f66437ec","17cc514451bcceac9c280068c71502f8448f99e9fb1456b8d0761651fd0392f2"}),
    speech("whisper-tiny","Whisper Tiny","Компактный вариант для коротких фраз, когда важен размер модели","https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2",116204861L,"c46116994e539aa165266d96b325252728429c12535eb9d8b6a2b10f129e66b1",new String[]{"tiny-encoder.int8.onnx","tiny-decoder.int8.onnx","tiny-tokens.txt"},new long[]{12937772L,89855401L,816730L},new String[]{"d24fb083ae3b1041fc24e97971d60e280c9342201fbb67b0ab428a8b4a51a434","d2fece8dd42771f1df975c6c0445770d0c292bf7547c2cae04a6c0cc57540925","b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"}),

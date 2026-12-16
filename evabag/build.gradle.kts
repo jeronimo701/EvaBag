@@ -1,13 +1,14 @@
 plugins { id("com.android.application") }
 android {
  namespace = "ru.nanospora.evabag"
+ buildToolsVersion = "37.0.0"
  compileSdk { version = release(37) { minorApiLevel = 1 } }
  defaultConfig {
   applicationId = "ru.nanospora.evabag"
   minSdk = 31
   targetSdk = 34
-  versionCode = 13
-  versionName = "1.0.3"
+  versionCode = 15
+  versionName = "1.0.5"
  }
  compileOptions {
   sourceCompatibility = JavaVersion.VERSION_17

@@ -26,24 +26,18 @@ final class AppRelease {
 
  static BuildInfo latest(AppCatalog.App app) throws Exception {
   if(!app.downloadable())throw new NoStableAndroidRelease();
-  String route="https://api.github.com/repos/"+app.owner()+"/"+app.repo()+"/releases";
-  try{
-   return select(new JSONObject(readReleaseResponse(route+"/latest",true)),app,Build.SUPPORTED_ABIS);
-  }catch(NoStableAndroidRelease noApk){
-   // KomandDok also releases Windows. Look for an ordinary Android tag if latest has no Android APK.
-   if(!app.hasSeparateDesktopReleases())throw noApk;
-   return selectAndroidFromHistory(new JSONArray(readReleaseResponse(route+"?per_page=20",false)),app,Build.SUPPORTED_ABIS);
-  }
+  String route="https://api.github.com/repos/"+app.owner()+"/"+app.repo()+"/releases?per_page=20";
+  return selectAndroidFromHistory(new JSONArray(readReleaseResponse(route)),app,Build.SUPPORTED_ABIS);
  }
 
- private static String readReleaseResponse(String address,boolean latest)throws Exception{
+ private static String readReleaseResponse(String address)throws Exception{
   var c=(HttpsURLConnection)new URL(address).openConnection();
   c.setConnectTimeout(5000);c.setReadTimeout(7000);c.setInstanceFollowRedirects(false);
   c.setRequestProperty("Accept","application/vnd.github+json");
   c.setRequestProperty("User-Agent","EvaBag-Android");
   try{
    int result=c.getResponseCode();
-   if(result==404&&latest)throw new NoStableAndroidRelease();
+   if(result==404)throw new NoStableAndroidRelease();
    if(result!=200)throw new IOException("release unavailable");
    var data=new ByteArrayOutputStream();
    byte[] block=new byte[8192];
@@ -55,24 +49,28 @@ final class AppRelease {
   }finally{c.disconnect();}
  }
 
- // Android and Windows share one KomandDok repository; compare ordinary Android tags numerically.
+ // GitHub's /latest is publisher-designated and may point to an older or non-Android release.
+ // Rank compatible stable Android assets from the first bounded page by version, not publication date.
  static BuildInfo selectAndroidFromHistory(JSONArray releases,AppCatalog.App app,String[] abis)throws IOException{
-  if(!app.hasSeparateDesktopReleases())throw new NoStableAndroidRelease();
-  JSONObject chosen=null;
-  String top=null;
+  BuildInfo chosen=null;
+  IOException unusable=null;
   for(int i=0;i<releases.length();i++){
    JSONObject entry=releases.optJSONObject(i);
-   if(entry==null||entry.optBoolean("draft",true)||entry.optBoolean("prerelease",true))continue;
+   if(entry==null)continue;
    String tag=entry.optString("tag_name");
-   if(!tag.startsWith("android-v")||!isStableTag(app,tag))continue;
-   String version=canonicalVersion(app,tag);
-   if(top==null||StableAppVersion.hasUpdate(top,version)){
-    top=version;
-    chosen=entry;
+   if(app.hasSeparateDesktopReleases()&&!tag.startsWith("android-v"))continue;
+   try{
+    BuildInfo candidate=select(entry,app,abis);
+    if(chosen==null||hasUpdate(app,canonicalVersion(app,chosen.tag()),candidate.tag()))chosen=candidate;
+   }catch(NoStableAndroidRelease ignored){
+    // A release without an eligible Android asset is not an update.
+   }catch(IOException failure){
+    if(unusable==null||!(failure instanceof NoCompatibleAndroidRelease))unusable=failure;
    }
   }
-  if(chosen==null)throw new NoStableAndroidRelease();
-  return select(chosen,app,abis);
+  if(chosen!=null)return chosen;
+  if(unusable!=null)throw unusable;
+  throw new NoStableAndroidRelease();
  }
 
  static BuildInfo select(JSONObject release,AppCatalog.App app,String[] abis) throws IOException {
@@ -133,12 +131,16 @@ final class AppRelease {
   return StableAppVersion.isStableTag(canonicalVersion(app,tag));
  }
 
+ static StableAppVersion.Relation relation(AppCatalog.App app,String installed,String tag){
+  return StableAppVersion.relation(canonicalVersion(app,installed),canonicalVersion(app,tag));
+ }
+
  static boolean hasUpdate(AppCatalog.App app,String installed,String tag){
-  return StableAppVersion.hasUpdate(canonicalVersion(app,installed),canonicalVersion(app,tag));
+  return relation(app,installed,tag)==StableAppVersion.Relation.UPDATE;
  }
 
  static boolean installedIsNewer(AppCatalog.App app,String installed,String tag){
-  return StableAppVersion.installedIsNewer(canonicalVersion(app,installed),canonicalVersion(app,tag));
+  return relation(app,installed,tag)==StableAppVersion.Relation.LOCAL_NEWER;
  }
 
  static boolean isAllowedAssetName(AppCatalog.App app,String low){
