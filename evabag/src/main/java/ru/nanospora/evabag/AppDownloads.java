@@ -50,6 +50,7 @@ final class AppDownloads {
  }
  State state(AppCatalog.App item){return states.getOrDefault(item.repo(),new State(null,0,null,false,Problem.NONE));}
  PackageInfo installed(AppCatalog.App item){
+  if(item.packageName()==null)return null;
   try{return app.getPackageManager().getPackageInfo(item.packageName(),0);}
   catch(PackageManager.NameNotFoundException ex){return null;}
  }
@@ -82,7 +83,7 @@ final class AppDownloads {
   });
  }
  void start(AppCatalog.App item){
-  if(downloading(item))return;
+  if(item.packageName()==null||downloading(item))return;
   if(manager==null){
    change(item,null,SystemClock.elapsedRealtime(),"Загрузки Android недоступны.",false,Problem.DOWNLOAD);
    return;
@@ -160,7 +161,7 @@ final class AppDownloads {
      synchronized(ledger){
       String old=ledger.getString("ready:"+item.repo(),null);
       if(!ledger.edit().remove("job:"+item.repo()).putString("ready:"+item.repo(),job.stored())
-        .putBoolean("offer:"+item.repo(),true).commit())throw new IOException("could not save verified package");
+        .putBoolean("offer:"+item.repo(),!item.custom()).commit())throw new IOException("could not save verified package");
       if(VerifiedApkProvider.safeName(old)&&!job.stored().equals(old))new File(directory,old).delete();
      }
     }catch(Exception failure){target.delete();throw failure;}
@@ -177,7 +178,87 @@ final class AppDownloads {
    }
   });
  }
+ record Identity(String packageName,String signerSha){}
+ static Identity discover(Context context,AppCatalog.App item,AppRelease.BuildInfo asset)throws Exception{
+  if(!item.custom()||item.packageName()!=null||asset.bytes()<=0||asset.bytes()>AppRelease.MAX_BYTES
+   ||!AppRelease.isStableTag(item,asset.tag())||!AppRelease.isAssetLink(asset.url(),item,asset.tag(),asset.filename())
+   ||!asset.sha().matches("[a-f0-9]{64}"))throw new IOException("Не удалось подтвердить источник APK.");
+  File temporary=File.createTempFile("eva-identity-",".apk",context.getCacheDir());
+  try{
+   fetchForDiscovery(asset,temporary);
+   PackageInfo pkg=verifiedArchive(context,temporary,asset);
+   String signer=singleSignerSha(pkg);
+   if(signer==null)throw new OtherSigner();
+   if(AppCatalog.GROUPS.stream().flatMap(g->g.apps().stream()).anyMatch(a->pkg.packageName.equals(a.packageName())))
+    throw new IOException("Такое приложение уже есть в каталоге.");
+   AppCatalog.custom(item.repo(),pkg.packageName,signer); // Validate the discovered identity before storage.
+   checkInstalled(context.getPackageManager(),pkg);
+   return new Identity(pkg.packageName,signer);
+  }finally{Files.deleteIfExists(temporary.toPath());}
+ }
+ private static void fetchForDiscovery(AppRelease.BuildInfo asset,File file)throws Exception{
+  java.net.URI u=java.net.URI.create(asset.url());
+  final long deadline=SystemClock.elapsedRealtime()+120_000L;
+  for(int attempt=0;attempt<4;attempt++){
+   String host=u.getHost();
+   if(!"https".equals(u.getScheme())||u.getRawUserInfo()!=null||u.getPort()!=-1
+      ||!("github.com".equals(host)||"release-assets.githubusercontent.com".equals(host)||"objects.githubusercontent.com".equals(host)))
+    throw new IOException("Адрес загрузки не подтверждён.");
+   var connection=(javax.net.ssl.HttpsURLConnection)u.toURL().openConnection();
+   connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(8000);connection.setReadTimeout(12000);
+   connection.setRequestProperty("User-Agent","EvaBag-Android");
+   try{
+    int status=connection.getResponseCode();
+    if(status==301||status==302||status==303||status==307||status==308){
+     String to=connection.getHeaderField("Location");
+     if(to==null)throw new IOException("Нет адреса APK.");
+     java.net.URI next=u.resolve(to);
+     if(!"release-assets.githubusercontent.com".equals(next.getHost())&&!"objects.githubusercontent.com".equals(next.getHost()))
+       throw new IOException("Неожиданный адрес загрузки.");
+     u=next;continue;
+    }
+    if(status!=200)throw new IOException("GitHub не отдал APK.");
+    long size=connection.getContentLengthLong();
+    if(size>=0&&size!=asset.bytes())throw new IOException("Не совпадает размер APK.");
+    try(InputStream in=connection.getInputStream();var out=Files.newOutputStream(file.toPath())){
+     byte[] chunk=new byte[128*1024];long wrote=0;
+     for(int n;(n=in.read(chunk))!=-1;){
+      if(Thread.currentThread().isInterrupted()||SystemClock.elapsedRealtime()>deadline)throw new IOException("Проверка APK прервана.");
+      wrote+=n;if(wrote>asset.bytes())throw new IOException("Размер APK больше опубликованного.");
+      out.write(chunk,0,n);
+     }
+     if(wrote!=asset.bytes())throw new IOException("Неполная загрузка APK.");
+    }
+    return;
+   }finally{connection.disconnect();}
+  }
+  throw new IOException("Слишком много перенаправлений при загрузке APK.");
+ }
+ private static String shaSigner(android.content.pm.Signature signature)throws Exception{
+  byte[] bytes=MessageDigest.getInstance("SHA-256").digest(signature.toByteArray());
+  StringBuilder hex=new StringBuilder(64);
+  for(byte b:bytes){hex.append(Character.forDigit((b>>>4)&15,16));hex.append(Character.forDigit(b&15,16));}
+  return hex.toString();
+ }
+ private static String singleSignerSha(PackageInfo app)throws Exception{
+  if(app.signingInfo==null)return null;
+  var signers=app.signingInfo.getApkContentsSigners();
+  return signers!=null&&signers.length==1?shaSigner(signers[0]):null;
+ }
+ private static boolean pinnedSignerApplies(PackageInfo pkg,String signer)throws Exception{
+  if(singleSignerSha(pkg)==null||signer==null)return false;
+  if(signer.equals(singleSignerSha(pkg)))return true;
+  var history=pkg.signingInfo.getSigningCertificateHistory();
+  if(history!=null)for(var known:history)if(signer.equals(shaSigner(known)))return true;
+  return false;
+ }
  private void validate(File file,AppRelease.BuildInfo asset,AppCatalog.App item)throws Exception{
+  PackageInfo pkg=verifiedArchive(app,file,asset);
+  if(!item.packageName().equals(pkg.packageName))throw new IOException("wrong package");
+  if(item.custom()&&!pinnedSignerApplies(pkg,item.signerSha()))throw new OtherSigner();
+  checkInstalled(app.getPackageManager(),pkg);
+ }
+ private static PackageInfo verifiedArchive(Context context,File file,AppRelease.BuildInfo asset)throws Exception{
   if(!file.isFile()||file.length()!=asset.bytes())throw new IOException("wrong size");
   var digest=MessageDigest.getInstance("SHA-256");
   byte[] buf=new byte[128*1024];
@@ -191,11 +272,14 @@ final class AppDownloads {
    if(!AppRelease.nativeAbisCompatible(zip,android.os.Build.SUPPORTED_ABIS))
     throw new IOException("incompatible APK ABI");
   }
-  var pm=app.getPackageManager();
-  var pkg=pm.getPackageArchiveInfo(file.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
-  if(pkg==null||!item.packageName().equals(pkg.packageName)||pkg.signingInfo==null)throw new IOException("wrong package/signature");
+  var pkg=context.getPackageManager().getPackageArchiveInfo(file.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
+  if(pkg==null||pkg.signingInfo==null||pkg.signingInfo.getApkContentsSigners()==null
+     ||pkg.signingInfo.getApkContentsSigners().length==0)throw new IOException("wrong package/signature");
+  return pkg;
+ }
+ private static void checkInstalled(PackageManager pm,PackageInfo pkg)throws Exception{
   try{
-   var current=pm.getPackageInfo(item.packageName(),PackageManager.GET_SIGNING_CERTIFICATES);
+   var current=pm.getPackageInfo(pkg.packageName,PackageManager.GET_SIGNING_CERTIFICATES);
    if(current.getLongVersionCode()>pkg.getLongVersionCode())throw new OlderBuild();
    if(current.signingInfo!=null){
     var signer=pkg.signingInfo.getApkContentsSigners();
@@ -208,11 +292,15 @@ final class AppDownloads {
   }catch(PackageManager.NameNotFoundException ignored){}
  }
  /** ACTION_VIEW result alone does not establish installation. Check Android on return/startup. */
- void cleanupReadyInstalled(){
+ void cleanupReadyInstalled(){cleanupReadyInstalled(java.util.Collections.emptyList());}
+ void cleanupReadyInstalled(java.util.Collection<AppCatalog.App> custom){
+  var cleanupApps=new java.util.ArrayList<AppCatalog.App>();
+  for(var group:AppCatalog.GROUPS)cleanupApps.addAll(group.apps());
+  cleanupApps.addAll(custom);
   if(!cleanupQueued.compareAndSet(false,true))return;
   queue.execute(()->{
    try{
-    for(var group:AppCatalog.GROUPS)for(var item:group.apps()){
+    for(var item:cleanupApps){
      if(!item.downloadable())continue;
      String name=ledger.getString("ready:"+item.repo(),null);
      try{
@@ -276,7 +364,8 @@ final class AppDownloads {
    File apk=readyFile(name);
    if(apk==null)return null;
    if(!apk.isFile()){retireReady(item,name,apk);return null;}
-   var pkg=app.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(),0);
+   var pkg=app.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(),item.custom()?PackageManager.GET_SIGNING_CERTIFICATES:0);
+   if(item.custom()&&(pkg==null||!pinnedSignerApplies(pkg,item.signerSha())))return null;
    var current=installed(item);
    if(pkg==null||!item.packageName().equals(pkg.packageName)
        ||current!=null&&current.getLongVersionCode()>pkg.getLongVersionCode()||isInstalled(item,apk)){
@@ -284,9 +373,10 @@ final class AppDownloads {
    }
    return new Uri.Builder().scheme("content").authority(app.getPackageName()+".verified-apk")
       .appendPath(name).build();
-  }catch(RuntimeException | IOException failure){return null;}
+  }catch(Exception failure){return null;}
  }
  boolean takeOffer(AppCatalog.App item){
+  if(item.custom())return false;
   String key="offer:"+item.repo();
   if(!ledger.getBoolean(key,false))return false;
   return ledger.edit().remove(key).commit();
@@ -296,6 +386,6 @@ final class AppDownloads {
   if(failure instanceof AppRelease.NoStableAndroidRelease)return "Нет подходящего стабильного APK в релизах GitHub.";
   return "Не удалось проверить релиз GitHub.";
  }
- private static final class OlderBuild extends IOException{}
- private static final class OtherSigner extends IOException{}
+ private static final class OlderBuild extends IOException{OlderBuild(){super("На устройстве уже есть версия новее.");}}
+ private static final class OtherSigner extends IOException{OtherSigner(){super("Не удалось подтвердить подпись APK или она отличается от установленной.");}}
 }

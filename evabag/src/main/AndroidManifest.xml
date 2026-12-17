@@ -6,6 +6,10 @@
  <permission android:name="ru.nanospora.evabag.permission.READ_MODELS" android:protectionLevel="signature"/>
  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
  <queries>
+  <package android:name="ru.jeronimo701.evabooks"/>
+  <package android:name="ru.nanospora.evainbox"/>
+  <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
+  <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LEANBACK_LAUNCHER"/></intent>
   <package android:name="dev.imranr.obtainium"/>
   <intent><action android:name="android.intent.action.VIEW"/><data android:mimeType="application/vnd.android.package-archive"/></intent>
   <package android:name="ru.nanospora.evashadow2"/>

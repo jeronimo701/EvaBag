@@ -65,6 +65,31 @@ class BagRulesTest {
   check(AppRelease.select(r(memory,"v1.13.0",false,"MemoryOfShadow-1.13.apk"),memory,ARM).filename().equals("MemoryOfShadow-1.13.apk"));
   check(AppRelease.hasUpdate(self,"0.1.3","v1.0.3"));
   check(AppRelease.hasUpdate(lp,"0.1.9","v1.1.9"));
+  var polka=app("EvaBooksTransfer");
+  var desk=app("ShadowDesk");
+  check(polka.packageName().equals("ru.jeronimo701.evabooks")&&desk.packageName().equals("ru.nanospora.evainbox"));
+  var pinned=r(polka,"v0.1.12",true,"EvaBooksTransfer-0.1.12.apk");
+  var asset=pinned.optJSONArray("assets").optJSONObject(0);
+  asset.put("digest","sha256:7f8c2689b762ec5665a56945c4e5793ef0760bc794dc5f3cfc1744d85827340d").put("size",4602802L);
+  check(AppRelease.selectAndroidFromHistory(new JSONArray().put(pinned),polka,ARM).tag().equals("v0.1.12"));
+  check(AppRelease.selectAndroidFromHistory(new JSONArray().put(pinned).put(r(polka,"v0.1.11",false,"EvaBooksTransfer-0.1.11.apk")),polka,ARM).tag().equals("v0.1.11"));
+  check(AppRelease.installedIsNewer(polka,"0.1.12","v0.1.11"));
+  for(var bad:java.util.List.of(r(polka,"v0.1.12",true,"EvaBooksTransfer-0.1.12.apk"),
+       r(polka,"v0.1.13",true,"EvaBooksTransfer-0.1.13.apk"),r(desk,"v0.3.4",true,"ShadowDesk-0.3.4.apk"))) {
+   try{AppRelease.select(bad,bad.optString("tag_name").startsWith("v0.1")?polka:desk,ARM);throw new AssertionError();}
+   catch(AppRelease.NoStableAndroidRelease expected){}
+  }
+  var staged=AppCatalog.custom("Adaptive-TV-Launcher",null,null);
+  var pinnedApp=AppCatalog.custom("Adaptive-TV-Launcher","app.adaptivetv.launcher","a".repeat(64));
+  check(staged.custom()&&staged.packageName()==null&&!staged.canTrack()&&pinnedApp.signerSha().equals("a".repeat(64)));
+  check(AppCatalog.customRepo("https://github.com/jeronimo701/Adaptive-TV-Launcher/releases/tag/v0.6.19").equals("Adaptive-TV-Launcher"));
+  for(String bad:java.util.List.of("https://github.com/another/Repo","https://evil.example/jeronimo701/Repo",
+      "http://github.com/jeronimo701/Repo","https://github.com/jeronimo701/EvaBag/releases",
+      "https://github.com/jeronimo701/Repo?x=1","https://github.com/jeronimo701/Repo/releases/../x")){
+   try{AppCatalog.customRepo(bad);throw new AssertionError();}catch(IllegalArgumentException expected){}
+  }
+  try{AppRelease.select(r(staged,"v0.6.19",true,"Adaptive-0.6.19.apk"),staged,ARM);throw new AssertionError();}
+  catch(AppRelease.NoStableAndroidRelease expected){}
   System.out.println("Existing Bag QA and 11 version-transition assertions passed");
  }
 }

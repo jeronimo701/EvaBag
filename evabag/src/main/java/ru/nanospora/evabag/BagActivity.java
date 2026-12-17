@@ -29,9 +29,16 @@ public final class BagActivity extends Activity {
  private static final int ENABLE_INSTALLS=2237,INSTALL_APK=2238;
  private String pendingInstallRepo;
  private boolean installerOpen,resumed;
- private boolean screenActive,otherProjectsExpanded,otherModelsExpanded;
- private Button otherProjectsToggle;
- private LinearLayout otherProjectsContent;
+ private boolean screenActive,otherModelsExpanded;
+ private static final String[] CATALOGS={"Основной каталог","Другие проекты","Добавлено вручную"};
+ private static final java.util.concurrent.ExecutorService CUSTOM_WORK=java.util.concurrent.Executors.newSingleThreadExecutor();
+ private int catalogPage;
+ private Button catalogToggle;
+ private LinearLayout coreAppsContent,otherProjectsContent,customContent;
+ private CustomAppStore customStore;
+ private final LinkedHashMap<String,AppCatalog.App> customItems=new LinkedHashMap<>();
+ private final java.util.HashSet<String> checkingCustom=new java.util.HashSet<>();
+ private final java.util.HashMap<String,String> customMessages=new java.util.HashMap<>();
  private final Runnable appTicker=new Runnable(){public void run(){
   if(!screenActive||!showingApps)return;
   for(var item:appRows.keySet())if(downloads.downloading(item))downloads.poll(item);
@@ -55,11 +62,12 @@ public final class BagActivity extends Activity {
   super.onCreate(state);
   store=new PackStore(getNoBackupFilesDir());
   downloads=new AppDownloads(this,this::paintApps);
+  customStore=new CustomAppStore(this);
   if(state!=null){
    pendingInstallRepo=state.getString("pending_install_repo");
    installerOpen=state.getBoolean("installer_open");
    queued=ModelCatalog.find(state.getString("queued"));
-   otherProjectsExpanded=state.getBoolean("other_projects_expanded");
+   catalogPage=Math.max(0,Math.min(CATALOGS.length-1,state.getInt("catalog_page",0)));
    otherModelsExpanded=state.getBoolean("other_models_expanded");
   }
   boolean night=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
@@ -160,8 +168,7 @@ public final class BagActivity extends Activity {
  private void refreshApps(){
   for(var item:appRows.keySet()){
    if(downloads.downloading(item))downloads.poll(item);
-   else if((otherProjectsExpanded||AppCatalog.GROUPS.get(0).apps().contains(item))
-       &&downloads.installed(item)!=null)downloads.refresh(item);
+   else if(visibleApp(item)&&(customItems.containsValue(item)||downloads.installed(item)!=null))downloads.refresh(item);
   }
   paintApps();handler.removeCallbacks(appTicker);handler.postDelayed(appTicker,1800);
  }
@@ -172,19 +179,21 @@ public final class BagActivity extends Activity {
   scroll.addView(col,new ScrollView.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
   var tip=label("Тап по приложению скачивает стабильный APK с GitHub. После проверки откроется установщик Android. Установку подтверждаешь сам.",15,muted,Typeface.NORMAL);
   tip.setPadding(0,dp(6),0,dp(12));col.addView(tip);
-  var core=AppCatalog.GROUPS.get(0);addApps(col,core.title(),core.apps());
-  otherProjectsToggle=accordionButton();
-  otherProjectsToggle.setOnClickListener(v->{
-   otherProjectsExpanded=!otherProjectsExpanded;
-   paintOtherProjectsToggle();
-   if(otherProjectsExpanded&&showingApps&&screenActive)refreshApps();
-  });
-  col.addView(otherProjectsToggle,new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,dp(54)));
+  catalogToggle=accordionButton();
+  catalogToggle.setBackground(background(card,14));
+  catalogToggle.setPadding(dp(14),0,dp(12),0);
+  catalogToggle.setOnClickListener(v->showCatalogMenu());
+  col.addView(catalogToggle,new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,dp(54)));
+  coreAppsContent=new LinearLayout(this);coreAppsContent.setOrientation(LinearLayout.VERTICAL);
+  col.addView(coreAppsContent,new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
+  var core=AppCatalog.GROUPS.get(0);addApps(coreAppsContent,core.title(),core.apps());
   otherProjectsContent=new LinearLayout(this);otherProjectsContent.setOrientation(LinearLayout.VERTICAL);
   col.addView(otherProjectsContent,new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
   for(var group:AppCatalog.GROUPS.subList(1,AppCatalog.GROUPS.size()))
    addApps(otherProjectsContent,group.title(),group.apps());
-  paintOtherProjectsToggle();
+  customContent=new LinearLayout(this);customContent.setOrientation(LinearLayout.VERTICAL);customContent.setPadding(0,dp(10),0,0);
+  col.addView(customContent,new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
+  paintCustomList();paintCatalog();
   return scroll;
  }
  private Button accordionButton(){
@@ -198,12 +207,121 @@ public final class BagActivity extends Activity {
   toggle.setContentDescription(title+(expanded?", свернуть список":", развернуть список"));
   content.setVisibility(expanded?View.VISIBLE:View.GONE);
  }
- private void paintOtherProjectsToggle(){
-  paintAccordion(otherProjectsToggle,otherProjectsContent,"Другие проекты",otherProjectsExpanded);
+ private void showCatalogMenu(){
+  var menu=new PopupMenu(this,catalogToggle);
+  for(int i=0;i<CATALOGS.length;i++)menu.getMenu().add(0,i,i,CATALOGS[i]).setCheckable(true).setChecked(i==catalogPage);
+  menu.setOnMenuItemClickListener(item->{catalogPage=item.getItemId();paintCatalog();if(showingApps&&screenActive)refreshApps();return true;});
+  menu.show();
+ }
+ private void paintCatalog(){
+  catalogToggle.setText(CATALOGS[catalogPage]+"  ▾");
+  catalogToggle.setContentDescription("Каталог приложений: "+CATALOGS[catalogPage]);
+  coreAppsContent.setVisibility(catalogPage==0?View.VISIBLE:View.GONE);
+  otherProjectsContent.setVisibility(catalogPage==1?View.VISIBLE:View.GONE);
+  customContent.setVisibility(catalogPage==2?View.VISIBLE:View.GONE);
+ }
+ private boolean visibleApp(AppCatalog.App item){
+  if(customItems.containsValue(item))return catalogPage==2;
+  return catalogPage==(AppCatalog.GROUPS.get(0).apps().contains(item)?0:1);
+ }
+ private void paintCustomList(){
+  for(var item:customItems.values())appRows.remove(item);
+  customItems.clear();
+  customContent.removeAllViews();
+  var entries=customStore.all();
+  if(entries.isEmpty())customContent.addView(label("Здесь появятся приложения из добавленных репозиториев.",14,muted,Typeface.NORMAL));
+  for(var entry:entries){
+   String repo=entry.repo();
+   if(entry.verified()){
+    var item=AppCatalog.custom(repo,entry.packageName(),entry.signerSha());
+    customItems.put(repo,item);
+    addApps(customContent,null,java.util.List.of(item));
+    var box=(LinearLayout)customContent.getChildAt(customContent.getChildCount()-1);
+    box.addView(customButton("Убрать из каталога",()->removeCustom(entry)),new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(46)));
+   }else{
+    var box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+    box.setPadding(dp(14),dp(12),dp(14),dp(5));box.setBackground(background(card,14));
+    var lp=new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT);lp.bottomMargin=dp(8);
+    customContent.addView(box,lp);
+    box.addView(label(repo,16,text,Typeface.BOLD));
+    boolean busy=checkingCustom.contains(repo);
+    box.addView(label(busy?"Проверяем стабильный APK и его подпись…":
+      customMessages.getOrDefault(repo,"APK ещё не проверен. Приложение нельзя установить из этой карточки."),13,muted,Typeface.NORMAL));
+    var retry=customButton("Проверить APK",()->new android.app.AlertDialog.Builder(this)
+     .setTitle("Скачать APK для проверки?")
+     .setMessage("Мешочек загрузит APK, чтобы проверить пакет и подпись, и удалит временную копию. Установка не начнётся. Размер файла может быть до 512 МБ. Для проверки лучше использовать Wi-Fi.")
+     .setNegativeButton("Отмена",null)
+     .setPositiveButton("Скачать и проверить",(d,w)->verifyCustom(repo)).show());retry.setEnabled(!busy);
+    box.addView(retry,new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(46)));
+    var remove=customButton("Убрать из каталога",()->removeCustom(entry));remove.setEnabled(!busy);
+    box.addView(remove,new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(46)));
+   }
+  }
+  var add=customButton("Добавить своё",this::askCustomRepo);
+  add.setEnabled(entries.size()<CustomAppStore.LIMIT);
+  customContent.addView(add,new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,dp(54)));
+  if(entries.size()>=CustomAppStore.LIMIT)customContent.addView(label("Лимит каталога: "+CustomAppStore.LIMIT+" репозитория.",13,muted,Typeface.NORMAL));
+ }
+ private Button customButton(String title,Runnable action){
+  var button=accordionButton();button.setText(title);button.setMinHeight(dp(46));
+  button.setOnClickListener(v->action.run()); return button;
+ }
+ private void askCustomRepo(){
+  var input=new EditText(this);input.setSingleLine(true);
+  input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
+  input.setHint("https://github.com/jeronimo701/…");
+  var frame=new android.widget.FrameLayout(this);frame.setPadding(dp(20),0,dp(20),0);frame.addView(input);
+  var dialog=new android.app.AlertDialog.Builder(this).setTitle("Добавить своё")
+      .setMessage("Вставь ссылку на публичный репозиторий GitHub. Для установки потребуется стабильный APK с проверяемой подписью.")
+      .setView(frame).setNegativeButton("Отмена",null).setPositiveButton("Добавить",null).create();
+  dialog.show();
+  dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+   String repo;
+   try{repo=AppCatalog.customRepo(input.getText().toString());}
+   catch(IllegalArgumentException e){input.setError("Нужна ссылка на публичный проект jeronimo701, которого нет в стандартном каталоге.");return;}
+   if(customStore.all().stream().anyMatch(entry->entry.repo().equalsIgnoreCase(repo))){input.setError("Этот репозиторий уже добавлен.");return;}
+   if(!customStore.add(repo)){input.setError("Не удалось сохранить репозиторий.");return;}
+   dialog.dismiss();paintCustomList();
+  });
+ }
+ private void verifyCustom(String repo){
+  if(!checkingCustom.add(repo))return;
+  paintCustomList();
+  final var appContext=getApplicationContext();
+  java.util.concurrent.CompletableFuture.runAsync(()->{
+   boolean saved=false;
+   try{
+    var candidate=AppCatalog.custom(repo,null,null);
+    var asset=AppRelease.latest(candidate);
+    if(asset!=null){
+     var identity=AppDownloads.discover(appContext,candidate,asset);
+     saved=customStore.verify(repo,identity.packageName(),identity.signerSha());
+    }
+   }catch(Exception ignored){}
+   final boolean verified=saved;
+   handler.post(()->{
+    checkingCustom.remove(repo);
+    if(verified)customMessages.remove(repo);
+    else customMessages.put(repo,"Не удалось проверить APK. Проверь сеть и наличие совместимого стабильного APK в релизах, затем повтори.");
+    if(!isFinishing()&&!isDestroyed()){paintCustomList();if(showingApps&&screenActive)refreshApps();}
+   });
+  },CUSTOM_WORK);
+ }
+ private void removeCustom(CustomAppStore.Entry entry){
+  var item=customItems.get(entry.repo());
+  if(item!=null&&(downloads.isWorking(item)||downloads.downloading(item)||pendingInstallRepo!=null||installerOpen)){
+   Toast.makeText(this,"Сначала дождись окончания загрузки или установки.",Toast.LENGTH_SHORT).show();return;
+  }
+  new android.app.AlertDialog.Builder(this).setTitle("Убрать из каталога?")
+   .setMessage("Приложение останется на устройстве. Позже репозиторий можно добавить снова.")
+   .setNegativeButton("Отмена",null).setPositiveButton("Убрать",(d,w)->{
+    if(customStore.remove(entry.repo())){customMessages.remove(entry.repo());paintCustomList();if(screenActive&&showingApps)paintApps();}
+    else Toast.makeText(this,"Не удалось убрать репозиторий.",Toast.LENGTH_SHORT).show();
+   }).show();
  }
  private void addApps(LinearLayout col,String heading,java.util.List<AppCatalog.App> apps){
-  var title=label(heading,19,accent,Typeface.BOLD);
-  title.setPadding(0,dp(11),0,dp(8));col.addView(title);
+  if(heading!=null){var title=label(heading,19,accent,Typeface.BOLD);
+   title.setPadding(0,dp(11),0,dp(8));col.addView(title);}
   for(var app:apps){
    LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
    box.setPadding(dp(14),dp(12),dp(14),dp(5));box.setBackground(background(card,14));
@@ -288,7 +406,7 @@ public final class BagActivity extends Activity {
   if(!screenActive||!showingApps)return;
   for(var pair:appRows.entrySet()){
    var item=pair.getKey();
-   if(!otherProjectsExpanded&&!AppCatalog.GROUPS.get(0).apps().contains(item))continue;
+   if(!visibleApp(item))continue;
    var row=pair.getValue();var state=downloads.state(item);
    var installed=downloads.installed(item);
    var release=state.release();
@@ -388,7 +506,7 @@ public final class BagActivity extends Activity {
    }
    paintApps();
   }else if(request==INSTALL_APK){
-   installerOpen=false;downloads.cleanupReadyInstalled();refreshApps();
+   installerOpen=false;downloads.cleanupReadyInstalled(customItems.values());refreshApps();
   }
  }
  private void openAppPage(AppCatalog.App app){openExternalPage(app.link());}
@@ -428,7 +546,7 @@ public final class BagActivity extends Activity {
  @Override protected void onSaveInstanceState(Bundle b){
   if(queued!=null)b.putString("queued",queued.id());
   b.putBoolean("showing_apps",showingApps);
-  b.putBoolean("other_projects_expanded",otherProjectsExpanded);
+  b.putInt("catalog_page",catalogPage);
   b.putBoolean("other_models_expanded",otherModelsExpanded);
   b.putInt("models_scroll",modelScreen.getScrollY());
   b.putInt("apps_scroll",appScreen.getScrollY());
@@ -461,7 +579,7 @@ public final class BagActivity extends Activity {
   }
  }
  @Override protected void onStart(){super.onStart();screenActive=true;handler.post(ticker);}
- @Override protected void onResume(){super.onResume();resumed=true;downloads.cleanupReadyInstalled();if(showingApps)refreshApps();}
+ @Override protected void onResume(){super.onResume();resumed=true;downloads.cleanupReadyInstalled(customItems.values());if(showingApps)refreshApps();}
  @Override protected void onPause(){resumed=false;super.onPause();}
  @Override protected void onStop(){
   screenActive=false;handler.removeCallbacks(appTicker);handler.removeCallbacks(ticker);super.onStop();

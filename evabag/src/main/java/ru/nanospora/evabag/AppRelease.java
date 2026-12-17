@@ -52,7 +52,7 @@ final class AppRelease {
  // GitHub's /latest is publisher-designated and may point to an older or non-Android release.
  // Rank compatible stable Android assets from the first bounded page by version, not publication date.
  static BuildInfo selectAndroidFromHistory(JSONArray releases,AppCatalog.App app,String[] abis)throws IOException{
-  BuildInfo chosen=null;
+  BuildInfo chosen=null, preview=null;
   IOException unusable=null;
   for(int i=0;i<releases.length();i++){
    JSONObject entry=releases.optJSONObject(i);
@@ -61,6 +61,7 @@ final class AppRelease {
    if(app.hasSeparateDesktopReleases()&&!tag.startsWith("android-v"))continue;
    try{
     BuildInfo candidate=select(entry,app,abis);
+    if(entry.optBoolean("prerelease",true)){preview=candidate;continue;}
     if(chosen==null||hasUpdate(app,canonicalVersion(app,chosen.tag()),candidate.tag()))chosen=candidate;
    }catch(NoStableAndroidRelease ignored){
     // A release without an eligible Android asset is not an update.
@@ -69,13 +70,16 @@ final class AppRelease {
    }
   }
   if(chosen!=null)return chosen;
+  if(preview!=null)return preview;
   if(unusable!=null)throw unusable;
   throw new NoStableAndroidRelease();
  }
 
  static BuildInfo select(JSONObject release,AppCatalog.App app,String[] abis) throws IOException {
   String tag=release.optString("tag_name");
-  if(release.optBoolean("draft",true)||release.optBoolean("prerelease",true)||!isStableTag(app,tag))
+  boolean preview=release.optBoolean("prerelease",true);
+  if(release.optBoolean("draft",true)||!isStableTag(app,tag)
+      ||preview&&!(AppCatalog.polka(app)&&"v0.1.12".equals(tag)))
    throw new NoStableAndroidRelease();
   JSONArray assets=release.optJSONArray("assets");
   if(assets==null)throw new NoStableAndroidRelease();
@@ -92,6 +96,8 @@ final class AppRelease {
    String low=name.toLowerCase(Locale.ROOT);
    if(low.matches(".*(?:^|[-_.])(debug|unsigned|test|split|beta|alpha)(?:[-_.]|$).*"))continue;
    if(!isAllowedAssetName(app,low))continue;
+   if(preview&&!("EvaBooksTransfer-0.1.12.apk".equals(name)&&count==4602802L
+       &&"sha256:7f8c2689b762ec5665a56945c4e5793ef0760bc794dc5f3cfc1744d85827340d".equals(digest)))continue;
    signedAndroidAsset=true;
    int fit=abiScore(app.obtainium()?low.replaceFirst("-release\\.apk$",".apk"):low,abis);
    if(fit<0)continue;
