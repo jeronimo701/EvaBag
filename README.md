@@ -2,9 +2,13 @@
 
 # Мешочек Евы
 
-**Общие офлайн-модели и приложения Евы в одном месте.**
+[**Скачать последнюю версию**](https://github.com/jeronimo701/EvaBag/releases/latest) · [Все выпуски](https://github.com/jeronimo701/EvaBag/releases)
 
-[Скачать 0.1.0](https://github.com/jeronimo701/EvaBag/releases/tag/v0.1.0) · [Все выпуски](https://github.com/jeronimo701/EvaBag/releases)
+[![Добавить в Obtainium](docs/add-to-obtainium.svg)](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Fjeronimo701%2FEvaBag)
+
+Для автоматических обновлений установите [Obtainium](https://github.com/ImranR98/Obtainium/releases/latest), затем нажмите кнопку выше и подтвердите добавление приложения.
+
+**Общие офлайн-модели и приложения Евы в одном месте.**
 
 Выберите, что скачать: речевую модель для диктовки или чат-модель для дополнительных функций. Совместимые приложения используют общие файлы, чтобы не хранить несколько одинаковых копий.
 
