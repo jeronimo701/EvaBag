@@ -388,7 +388,7 @@ public final class BagActivity extends Activity {
    }
    paintApps();
   }else if(request==INSTALL_APK){
-   installerOpen=false;refreshApps();
+   installerOpen=false;downloads.cleanupReadyInstalled();refreshApps();
   }
  }
  private void openAppPage(AppCatalog.App app){openExternalPage(app.link());}
@@ -461,7 +461,7 @@ public final class BagActivity extends Activity {
   }
  }
  @Override protected void onStart(){super.onStart();screenActive=true;handler.post(ticker);}
- @Override protected void onResume(){super.onResume();resumed=true;if(showingApps)refreshApps();}
+ @Override protected void onResume(){super.onResume();resumed=true;downloads.cleanupReadyInstalled();if(showingApps)refreshApps();}
  @Override protected void onPause(){resumed=false;super.onPause();}
  @Override protected void onStop(){
   screenActive=false;handler.removeCallbacks(appTicker);handler.removeCallbacks(ticker);super.onStop();

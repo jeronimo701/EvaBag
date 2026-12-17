@@ -21,6 +21,7 @@ import java.util.Arrays;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** APK transfer is isolated from model downloads. The system package installer always asks for consent. */
 final class AppDownloads {
@@ -28,6 +29,7 @@ final class AppDownloads {
  private static final String APK="application/vnd.android.package-archive";
  private static final ExecutorService queue=Executors.newSingleThreadExecutor();
  private static final ExecutorService checks=Executors.newFixedThreadPool(2);
+ private static final AtomicBoolean cleanupQueued=new AtomicBoolean();
  private static final java.util.Set<String> checking=ConcurrentHashMap.newKeySet();
  private static final ConcurrentHashMap<String,State> states=new ConcurrentHashMap<>();
  private static final ConcurrentHashMap<String,Boolean> working=new ConcurrentHashMap<>();
@@ -155,10 +157,12 @@ final class AppDownloads {
     try{
      Files.copy(file.toPath(),target.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
      validate(target,job.asset(),item);
-     String old=ledger.getString("ready:"+item.repo(),null);
-     if(!ledger.edit().remove("job:"+item.repo()).putString("ready:"+item.repo(),job.stored())
-       .putBoolean("offer:"+item.repo(),true).commit())throw new IOException("could not save verified package");
-     if(VerifiedApkProvider.safeName(old)&&!job.stored().equals(old))new File(directory,old).delete();
+     synchronized(ledger){
+      String old=ledger.getString("ready:"+item.repo(),null);
+      if(!ledger.edit().remove("job:"+item.repo()).putString("ready:"+item.repo(),job.stored())
+        .putBoolean("offer:"+item.repo(),true).commit())throw new IOException("could not save verified package");
+      if(VerifiedApkProvider.safeName(old)&&!job.stored().equals(old))new File(directory,old).delete();
+     }
     }catch(Exception failure){target.delete();throw failure;}
     try{manager.remove(job.id());}catch(RuntimeException ignored){}
     change(item,job.asset(),now,"✓ APK проверен. Подтверди установку в Android.",false);
@@ -203,6 +207,64 @@ final class AppDownloads {
    }
   }catch(PackageManager.NameNotFoundException ignored){}
  }
+ /** ACTION_VIEW result alone does not establish installation. Check Android on return/startup. */
+ void cleanupReadyInstalled(){
+  if(!cleanupQueued.compareAndSet(false,true))return;
+  queue.execute(()->{
+   try{
+    for(var group:AppCatalog.GROUPS)for(var item:group.apps()){
+     if(!item.downloadable())continue;
+     String name=ledger.getString("ready:"+item.repo(),null);
+     try{
+      File apk=readyFile(name);
+      if(apk==null)continue;
+      if(!apk.isFile()){
+       if(retireReady(item,name,apk))main.post(repaint);
+      }else if(isInstalled(item,apk)&&retireReady(item,name,apk)){
+       var current=state(item);
+       if(!downloading(item)&&!isWorking(item))
+        change(item,current.release(),current.checked(),"✓ Приложение установлено. APK удалён.",false);
+       else main.post(repaint);
+      }
+     }catch(RuntimeException | IOException ignored){ /* Unverified or inaccessible APK stays available. */ }
+    }
+   }finally{cleanupQueued.set(false);}
+  });
+ }
+ private File readyFile(String name)throws IOException{
+  if(!VerifiedApkProvider.safeName(name))return null;
+  File directory=VerifiedApkProvider.directory(app).getCanonicalFile();
+  File file=new File(directory,name);
+  return file.equals(file.getCanonicalFile())?file:null;
+ }
+ private boolean isInstalled(AppCatalog.App item,File file){
+  var pm=app.getPackageManager();
+  try{
+   var staged=pm.getPackageArchiveInfo(file.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
+   var present=pm.getPackageInfo(item.packageName(),PackageManager.GET_SIGNING_CERTIFICATES);
+   return staged!=null&&InstalledApkRules.covered(item.packageName(),staged.packageName,
+      staged.getLongVersionCode(),present.packageName,present.getLongVersionCode(),
+      sameOrDescendantSigner(staged.signingInfo,present.signingInfo));
+  }catch(PackageManager.NameNotFoundException | RuntimeException failure){return false;}
+ }
+ private static boolean sameOrDescendantSigner(android.content.pm.SigningInfo staged,android.content.pm.SigningInfo present){
+  if(staged==null||present==null)return false;
+  var a=staged.getApkContentsSigners();
+  var b=present.getApkContentsSigners();
+  if(a==null||b==null||a.length==0||b.length==0)return false;
+  if(a.length==b.length&&Arrays.asList(a).containsAll(Arrays.asList(b)))return true;
+  var lineage=present.getSigningCertificateHistory();
+  return a.length==1&&b.length==1&&lineage!=null&&Arrays.asList(lineage).contains(a[0]);
+ }
+ private boolean retireReady(AppCatalog.App item,String expected,File file)throws IOException{
+  synchronized(ledger){
+   String ready="ready:"+item.repo();
+   if(!expected.equals(ledger.getString(ready,null)))return false;
+   Files.deleteIfExists(file.toPath());
+   return ledger.edit().remove(ready).remove("offer:"+item.repo()).commit();
+  }
+ }
+
  boolean hasReady(AppCatalog.App item){
   String name=ledger.getString("ready:"+item.repo(),null);
   return VerifiedApkProvider.safeName(name)&&new File(VerifiedApkProvider.directory(app),name).isFile();
@@ -210,20 +272,19 @@ final class AppDownloads {
  Uri readyApk(AppCatalog.App item) {
   String name=ledger.getString("ready:"+item.repo(),null);
   if(!VerifiedApkProvider.safeName(name))return null;
-  File apk=new File(VerifiedApkProvider.directory(app),name);
-  if(!apk.isFile()){
-   ledger.edit().remove("ready:"+item.repo()).remove("offer:"+item.repo()).apply();
-   return null;
-  }
-  var pkg=app.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(),0);
-  var current=installed(item);
-  if(pkg==null||!item.packageName().equals(pkg.packageName)
-      ||current!=null&&current.getLongVersionCode()>pkg.getLongVersionCode()){
-   ledger.edit().remove("ready:"+item.repo()).remove("offer:"+item.repo()).apply();
-   apk.delete();return null;
-  }
-  return new Uri.Builder().scheme("content").authority(app.getPackageName()+".verified-apk")
-    .appendPath(name).build();
+  try {
+   File apk=readyFile(name);
+   if(apk==null)return null;
+   if(!apk.isFile()){retireReady(item,name,apk);return null;}
+   var pkg=app.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(),0);
+   var current=installed(item);
+   if(pkg==null||!item.packageName().equals(pkg.packageName)
+       ||current!=null&&current.getLongVersionCode()>pkg.getLongVersionCode()||isInstalled(item,apk)){
+    retireReady(item,name,apk);return null;
+   }
+   return new Uri.Builder().scheme("content").authority(app.getPackageName()+".verified-apk")
+      .appendPath(name).build();
+  }catch(RuntimeException | IOException failure){return null;}
  }
  boolean takeOffer(AppCatalog.App item){
   String key="offer:"+item.repo();
