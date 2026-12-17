@@ -34,6 +34,7 @@ public final class BagActivity extends Activity {
  private static final java.util.concurrent.ExecutorService CUSTOM_WORK=java.util.concurrent.Executors.newSingleThreadExecutor();
  private int catalogPage;
  private Button catalogToggle;
+ private PopupWindow catalogPopup;
  private LinearLayout coreAppsContent,otherProjectsContent,customContent;
  private CustomAppStore customStore;
  private final LinkedHashMap<String,AppCatalog.App> customItems=new LinkedHashMap<>();
@@ -208,10 +209,38 @@ public final class BagActivity extends Activity {
   content.setVisibility(expanded?View.VISIBLE:View.GONE);
  }
  private void showCatalogMenu(){
-  var menu=new PopupMenu(this,catalogToggle);
-  for(int i=0;i<CATALOGS.length;i++)menu.getMenu().add(0,i,i,CATALOGS[i]).setCheckable(true).setChecked(i==catalogPage);
-  menu.setOnMenuItemClickListener(item->{catalogPage=item.getItemId();paintCatalog();if(showingApps&&screenActive)refreshApps();return true;});
-  menu.show();
+  if(catalogPopup!=null&&catalogPopup.isShowing()){catalogPopup.dismiss();return;}
+  var panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(6),dp(6),dp(6),dp(6));
+  var scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);
+  scroll.addView(panel,new ScrollView.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
+  scroll.setAccessibilityPaneTitle("Каталоги приложений");
+  var popup=new PopupWindow(scroll,catalogToggle.getWidth(),LayoutParams.WRAP_CONTENT,true);
+  catalogPopup=popup;
+  popup.setBackgroundDrawable(popupSurface());
+  popup.setElevation(dp(12));popup.setOutsideTouchable(true);popup.setClippingEnabled(true);
+  popup.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
+  popup.setOnDismissListener(()->{if(catalogPopup==popup)catalogPopup=null;});
+  for(int i=0;i<CATALOGS.length;i++){
+   final int position=i;boolean selected=position==catalogPage;
+   var row=new LinearLayout(this);row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+   row.setPadding(dp(12),dp(7),dp(10),dp(7));row.setMinimumHeight(dp(49));row.setFocusable(true);
+   row.setBackground(controlBackground(selected));row.setSelected(selected);
+   row.setContentDescription(CATALOGS[i]);if(selected)row.setStateDescription("Выбрано");
+   var name=label(CATALOGS[i],15,text,selected?Typeface.BOLD:Typeface.NORMAL);
+   name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+   row.addView(name,new LinearLayout.LayoutParams(0,LayoutParams.WRAP_CONTENT,1));
+   var mark=label(selected?"✓":"",17,accent,Typeface.BOLD);mark.setGravity(android.view.Gravity.CENTER);
+   mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+   row.addView(mark,new LinearLayout.LayoutParams(dp(24),LayoutParams.WRAP_CONTENT));
+   var lp=new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT);
+   if(i>0)lp.topMargin=dp(3);panel.addView(row,lp);
+   row.setOnClickListener(v->{catalogPage=position;popup.dismiss();paintCatalog();if(showingApps&&screenActive)refreshApps();});
+  }
+  int width=Math.max(1,catalogToggle.getWidth());
+  panel.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+  int available=popup.getMaxAvailableHeight(catalogToggle,dp(5));
+  if(available>0)popup.setHeight(Math.min(panel.getMeasuredHeight(),available));
+  popup.showAsDropDown(catalogToggle,0,dp(5),android.view.Gravity.START);
  }
  private void paintCatalog(){
   catalogToggle.setText(CATALOGS[catalogPage]+"  ▾");
@@ -247,11 +276,9 @@ public final class BagActivity extends Activity {
     boolean busy=checkingCustom.contains(repo);
     box.addView(label(busy?"Проверяем стабильный APK и его подпись…":
       customMessages.getOrDefault(repo,"APK ещё не проверен. Приложение нельзя установить из этой карточки."),13,muted,Typeface.NORMAL));
-    var retry=customButton("Проверить APK",()->new android.app.AlertDialog.Builder(this)
-     .setTitle("Скачать APK для проверки?")
-     .setMessage("Мешочек загрузит APK, чтобы проверить пакет и подпись, и удалит временную копию. Установка не начнётся. Размер файла может быть до 512 МБ. Для проверки лучше использовать Wi-Fi.")
-     .setNegativeButton("Отмена",null)
-     .setPositiveButton("Скачать и проверить",(d,w)->verifyCustom(repo)).show());retry.setEnabled(!busy);
+    var retry=customButton("Проверить APK",()->confirmBag("Скачать APK для проверки?",
+     "Мешочек загрузит APK, чтобы проверить пакет и подпись, и удалит временную копию. Установка не начнётся. Размер файла может быть до 512 МБ. Для проверки лучше использовать Wi-Fi.",
+     "Скачать и проверить",()->verifyCustom(repo)));retry.setEnabled(!busy);
     box.addView(retry,new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(46)));
     var remove=customButton("Убрать из каталога",()->removeCustom(entry));remove.setEnabled(!busy);
     box.addView(remove,new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(46)));
@@ -266,23 +293,92 @@ public final class BagActivity extends Activity {
   var button=accordionButton();button.setText(title);button.setMinHeight(dp(46));
   button.setOnClickListener(v->action.run()); return button;
  }
+ private android.graphics.drawable.GradientDrawable popupSurface(){
+  boolean dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+  var box=new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+      dark?new int[]{0xff3c2c50,0xff292039}:new int[]{0xfffff7fc,0xfff3e7fa});
+  box.setCornerRadius(dp(20));box.setStroke(dp(1),accentOverlay(84));return box;
+ }
+ private int accentOverlay(int alpha){return (accent&0x00ffffff)|(alpha<<24);}
+ private android.graphics.drawable.Drawable controlBackground(boolean selected){
+  var body=background(accentOverlay(selected?40:11),12);
+  if(selected)body.setStroke(dp(1),accentOverlay(82));
+  return new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(accentOverlay(44)),body,background(0xffffffff,12));
+ }
+ private record BagModal(android.app.Dialog dialog,LinearLayout panel,Button confirm){}
+ private BagModal modal(String title,String message,String confirmLabel){
+  var dialog=new android.app.Dialog(this);dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+  dialog.setCanceledOnTouchOutside(true);
+  var surface=new LinearLayout(this);surface.setOrientation(LinearLayout.VERTICAL);surface.setBackground(popupSurface());
+  surface.setPadding(dp(16),dp(16),dp(16),dp(14));
+  var scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setClipToPadding(false);
+  scroll.setAccessibilityPaneTitle(title);
+  var content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
+  scroll.addView(content,new ScrollView.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
+  surface.addView(scroll,new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT,1));
+  var titleView=label(title,21,text,Typeface.BOLD);titleView.setAccessibilityHeading(true);content.addView(titleView);
+  var body=label(message,15,muted,Typeface.NORMAL);body.setPadding(0,dp(7),0,dp(10));content.addView(body);
+  var actions=new LinearLayout(this);actions.setBaselineAligned(false);actions.setGravity(android.view.Gravity.BOTTOM);
+  var actionParams=new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT);actionParams.topMargin=dp(12);surface.addView(actions,actionParams);
+  var cancel=modalButton("Отмена",false);var confirm=modalButton(confirmLabel,true);
+  cancel.setOnClickListener(v->dialog.dismiss());
+  var left=new LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,1);
+  var right=new LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,1);right.leftMargin=dp(8);
+  actions.addView(cancel,left);actions.addView(confirm,right);
+  dialog.setContentView(surface);
+  return new BagModal(dialog,content,confirm);
+ }
+ private Button modalButton(String text,boolean selected){
+  var button=accordionButton();button.setText(text);
+  button.setGravity(android.view.Gravity.CENTER);button.setMinimumWidth(0);button.setMinWidth(0);
+  button.setMinHeight(dp(48));button.setPadding(dp(7),dp(6),dp(7),dp(6));button.setBackground(controlBackground(selected));
+  button.setTextColor(selected?accent:this.text);return button;
+ }
+ private void showModal(BagModal modal,boolean keyboard){
+  var dialog=modal.dialog();dialog.show();
+  var window=dialog.getWindow();
+  if(window==null)return;
+  window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+  window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);window.setDimAmount(.48f);
+  var frame=new android.graphics.Rect();getWindow().getDecorView().getWindowVisibleDisplayFrame(frame);
+  int usable=frame.width()>0?frame.width():getResources().getDisplayMetrics().widthPixels;
+  window.setLayout(Math.min(Math.max(1,usable-dp(28)),dp(444)),LayoutParams.WRAP_CONTENT);
+  window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|
+      (keyboard?android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE:
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN));
+ }
+ private void confirmBag(String title,String message,String action,Runnable confirmed){
+  var modal=modal(title,message,action);
+  modal.confirm().setOnClickListener(v->{modal.dialog().dismiss();confirmed.run();});
+  showModal(modal,false);
+ }
  private void askCustomRepo(){
-  var input=new EditText(this);input.setSingleLine(true);
+  var modal=modal("Добавить своё","Вставь ссылку на публичный репозиторий GitHub. Для установки потребуется стабильный APK с проверяемой подписью.","Добавить");
+  var input=new EditText(this);input.setSingleLine(true);input.setTextSize(16);
   input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
-  input.setHint("https://github.com/jeronimo701/…");
-  var frame=new android.widget.FrameLayout(this);frame.setPadding(dp(20),0,dp(20),0);frame.addView(input);
-  var dialog=new android.app.AlertDialog.Builder(this).setTitle("Добавить своё")
-      .setMessage("Вставь ссылку на публичный репозиторий GitHub. Для установки потребуется стабильный APK с проверяемой подписью.")
-      .setView(frame).setNegativeButton("Отмена",null).setPositiveButton("Добавить",null).create();
-  dialog.show();
-  dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+  input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE|android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+  input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(512)});
+  input.setTextColor(text);input.setHintTextColor(muted);
+  input.setHint("github.com/jeronimo701/…");
+  input.setContentDescription("Ссылка на репозиторий GitHub");input.setMinHeight(dp(50));input.setPadding(dp(11),dp(7),dp(11),dp(7));
+  var field=background(accentOverlay(14),13);field.setStroke(dp(1),accentOverlay(105));input.setBackground(field);
+  input.setBackgroundTintList(null);modal.panel().addView(input,new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
+  var error=label("",13,accent,Typeface.BOLD);error.setPadding(0,dp(5),0,0);error.setVisibility(View.GONE);
+  error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);modal.panel().addView(error);
+  Runnable submit=()->{
    String repo;
    try{repo=AppCatalog.customRepo(input.getText().toString());}
-   catch(IllegalArgumentException e){input.setError("Нужна ссылка на публичный проект jeronimo701, которого нет в стандартном каталоге.");return;}
-   if(customStore.all().stream().anyMatch(entry->entry.repo().equalsIgnoreCase(repo))){input.setError("Этот репозиторий уже добавлен.");return;}
-   if(!customStore.add(repo)){input.setError("Не удалось сохранить репозиторий.");return;}
-   dialog.dismiss();paintCustomList();
+   catch(IllegalArgumentException e){error.setText("Нужна ссылка на публичный проект jeronimo701, которого нет в стандартном каталоге.");error.setVisibility(View.VISIBLE);return;}
+   if(customStore.all().stream().anyMatch(entry->entry.repo().equalsIgnoreCase(repo))){error.setText("Этот репозиторий уже добавлен.");error.setVisibility(View.VISIBLE);return;}
+   if(!customStore.add(repo)){error.setText("Не удалось сохранить репозиторий.");error.setVisibility(View.VISIBLE);return;}
+   modal.dialog().dismiss();paintCustomList();
+  };
+  modal.confirm().setOnClickListener(v->submit.run());
+  input.setOnEditorActionListener((v,action,event)->{
+   if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_DONE)return false;
+   submit.run();return true;
   });
+  input.requestFocus();showModal(modal,true);
  }
  private void verifyCustom(String repo){
   if(!checkingCustom.add(repo))return;
@@ -312,12 +408,12 @@ public final class BagActivity extends Activity {
   if(item!=null&&(downloads.isWorking(item)||downloads.downloading(item)||pendingInstallRepo!=null||installerOpen)){
    Toast.makeText(this,"Сначала дождись окончания загрузки или установки.",Toast.LENGTH_SHORT).show();return;
   }
-  new android.app.AlertDialog.Builder(this).setTitle("Убрать из каталога?")
-   .setMessage("Приложение останется на устройстве. Позже репозиторий можно добавить снова.")
-   .setNegativeButton("Отмена",null).setPositiveButton("Убрать",(d,w)->{
+  confirmBag("Убрать из каталога?",
+   "Приложение останется на устройстве. Позже репозиторий можно добавить снова.",
+   "Убрать",()->{
     if(customStore.remove(entry.repo())){customMessages.remove(entry.repo());paintCustomList();if(screenActive&&showingApps)paintApps();}
     else Toast.makeText(this,"Не удалось убрать репозиторий.",Toast.LENGTH_SHORT).show();
-   }).show();
+   });
  }
  private void addApps(LinearLayout col,String heading,java.util.List<AppCatalog.App> apps){
   if(heading!=null){var title=label(heading,19,accent,Typeface.BOLD);
@@ -456,10 +552,9 @@ public final class BagActivity extends Activity {
   var intent=new Intent(Intent.ACTION_VIEW,deep).setPackage(AppCatalog.OBTAINIUM_PACKAGE);
   try{startActivity(intent);}
   catch(ActivityNotFoundException|SecurityException ex){
-   new android.app.AlertDialog.Builder(this).setTitle("Obtainium не установлен")
-    .setMessage("Скачай официальную версию. После установки снова нажми «Добавить в Obtainium».")
-    .setPositiveButton("Скачать Obtainium",(d,which)->activateApp(AppCatalog.OBTAINIUM))
-    .setNegativeButton(android.R.string.cancel,null).show();
+   confirmBag("Obtainium не установлен",
+    "Скачай официальный клиент. После установки снова нажми «Добавить в Obtainium».",
+    "Скачать Obtainium",()->activateApp(AppCatalog.OBTAINIUM));
   }
  }
  private void offerInstaller(){

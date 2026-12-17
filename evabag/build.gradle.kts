@@ -7,8 +7,8 @@ android {
   applicationId = "ru.nanospora.evabag"
   minSdk = 31
   targetSdk = 34
-  versionCode = 17
-  versionName = "1.0.7"
+  versionCode = 18
+  versionName = "1.0.8"
  }
  compileOptions {
   sourceCompatibility = JavaVersion.VERSION_17
