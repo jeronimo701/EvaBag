@@ -17,34 +17,100 @@ final class AppRelease {
  record BuildInfo(String tag,String filename,String url,String sha,long bytes){}
  private AppRelease(){}
 
- static BuildInfo latest(AppCatalog.App app) throws Exception {
-  if(!app.downloadable())throw new IOException("not an APK");
-  URL url=new URL("https://api.github.com/repos/jeronimo701/"+app.repo()+"/releases/latest");
-  var c=(HttpsURLConnection)url.openConnection();
+ static final class NoStableAndroidRelease extends IOException{
+  NoStableAndroidRelease(){super("no stable Android APK");}
+ }
+ static final class NoCompatibleAndroidRelease extends IOException{
+  NoCompatibleAndroidRelease(){super("no compatible Android APK for this ABI");}
+ }
+
+ static BuildInfo latest(AppCatalog.App app) throws Exception {return latest(app,null);}
+ static BuildInfo latest(AppCatalog.App app,String installed) throws Exception {
+  if(!app.downloadable())throw new NoStableAndroidRelease();
+  String base="https://api.github.com/repos/"+app.owner()+"/"+app.repo()+"/releases";
+  // A time bucket bypasses stale intermediary caches without a new URL for each row repaint.
+  String check="check="+(System.currentTimeMillis()/300_000L);
+  BuildInfo history=null, designated=null;Exception failed=null;
+  try{history=selectAndroidFromHistory(new JSONArray(readReleaseResponse(base+"?per_page=20&"+check)),app,Build.SUPPORTED_ABIS);}
+  catch(Exception failure){failed=failure;}
+  // A missing or older candidate might be a cached page, or a publisher-designated asset outside
+  // the first page. The same verified-asset filters apply to /latest. Never blindly prefer it.
+  if(history==null||installedIsNewer(app,installed,history.tag())){
+   try{
+    JSONObject entry=new JSONObject(readReleaseResponse(base+"/latest?"+check));
+    if(app.hasSeparateDesktopReleases()&&!entry.optString("tag_name").startsWith("android-v"))throw new NoStableAndroidRelease();
+    designated=select(entry,app,Build.SUPPORTED_ABIS);
+   }catch(Exception e){if(failed==null)failed=e;}
+  }
+  BuildInfo chosen=chooseNewest(app,history,designated);
+  if(chosen!=null)return chosen;
+  if(failed!=null)throw failed;
+  throw new NoStableAndroidRelease();
+ }
+ static BuildInfo chooseNewest(AppCatalog.App app,BuildInfo history,BuildInfo designated){
+  if(history==null)return designated;
+  if(designated==null)return history;
+  return hasUpdate(app,canonicalVersion(app,history.tag()),designated.tag())?designated:history;
+ }
+ private static String readReleaseResponse(String address)throws Exception{
+  var c=(HttpsURLConnection)new URL(address).openConnection();
   c.setConnectTimeout(5000);c.setReadTimeout(7000);c.setInstanceFollowRedirects(false);
+  c.setUseCaches(false);
+  c.setRequestProperty("Cache-Control","no-cache, max-age=0");
+  c.setRequestProperty("Pragma","no-cache");
   c.setRequestProperty("Accept","application/vnd.github+json");
   c.setRequestProperty("User-Agent","EvaBag-Android");
   try{
-   if(c.getResponseCode()!=200)throw new IOException("release unavailable");
+   int result=c.getResponseCode();
+   if(result==404)throw new NoStableAndroidRelease();
+   if(result!=200)throw new IOException("release unavailable");
    var data=new ByteArrayOutputStream();
    byte[] block=new byte[8192];
    try(var src=c.getInputStream()){
     int n;
     while((n=src.read(block))!=-1){if(data.size()+n>1024*1024)throw new IOException("release too large");data.write(block,0,n);}
    }
-   return select(new JSONObject(new String(data.toByteArray(),StandardCharsets.UTF_8)),app,Build.SUPPORTED_ABIS);
+   return new String(data.toByteArray(),StandardCharsets.UTF_8);
   }finally{c.disconnect();}
+ }
+
+ // GitHub's /latest is publisher-designated and may point to an older or non-Android release.
+ // Rank compatible stable Android assets from the first bounded page by version, not publication date.
+ static BuildInfo selectAndroidFromHistory(JSONArray releases,AppCatalog.App app,String[] abis)throws IOException{
+  BuildInfo chosen=null, preview=null;
+  IOException unusable=null;
+  for(int i=0;i<releases.length();i++){
+   JSONObject entry=releases.optJSONObject(i);
+   if(entry==null)continue;
+   String tag=entry.optString("tag_name");
+   if(app.hasSeparateDesktopReleases()&&!tag.startsWith("android-v"))continue;
+   try{
+    BuildInfo candidate=select(entry,app,abis);
+    if(entry.optBoolean("prerelease",true)){preview=candidate;continue;}
+    if(chosen==null||hasUpdate(app,canonicalVersion(app,chosen.tag()),candidate.tag()))chosen=candidate;
+   }catch(NoStableAndroidRelease ignored){
+    // A release without an eligible Android asset is not an update.
+   }catch(IOException failure){
+    if(unusable==null||!(failure instanceof NoCompatibleAndroidRelease))unusable=failure;
+   }
+  }
+  if(chosen!=null)return chosen;
+  if(preview!=null)return preview;
+  if(unusable!=null)throw unusable;
+  throw new NoStableAndroidRelease();
  }
 
  static BuildInfo select(JSONObject release,AppCatalog.App app,String[] abis) throws IOException {
   String tag=release.optString("tag_name");
-  if(release.optBoolean("draft",true)||release.optBoolean("prerelease",true)||!isStableTag(app,tag))
-   throw new IOException("not a stable release");
+  boolean preview=release.optBoolean("prerelease",true);
+  if(release.optBoolean("draft",true)||!isStableTag(app,tag)
+      ||preview&&!(AppCatalog.polka(app)&&"v0.1.12".equals(tag)))
+   throw new NoStableAndroidRelease();
   JSONArray assets=release.optJSONArray("assets");
-  if(assets==null)throw new IOException("no assets");
+  if(assets==null)throw new NoStableAndroidRelease();
   BuildInfo winner=null;
   int score=Integer.MIN_VALUE;
-  boolean duplicate=false;
+  boolean duplicate=false, signedAndroidAsset=false;
   for(int i=0;i<assets.length();i++){
    JSONObject a=assets.optJSONObject(i);
    if(a==null||!"uploaded".equals(a.optString("state")))continue;
@@ -54,12 +120,17 @@ final class AppRelease {
       !digest.matches("sha256:[a-f0-9]{64}")||!isAssetLink(link,app,tag,name))continue;
    String low=name.toLowerCase(Locale.ROOT);
    if(low.matches(".*(?:^|[-_.])(debug|unsigned|test|split|beta|alpha)(?:[-_.]|$).*"))continue;
-   int fit=abiScore(low,abis);
-   if(fit<0||("ShadeRoutes".equals(app.repo())&&low.endsWith("-gl.apk")))continue;
+   if(!isAllowedAssetName(app,low))continue;
+   if(preview&&!("EvaBooksTransfer-0.1.12.apk".equals(name)&&count==4602802L
+       &&"sha256:7f8c2689b762ec5665a56945c4e5793ef0760bc794dc5f3cfc1744d85827340d".equals(digest)))continue;
+   signedAndroidAsset=true;
+   int fit=abiScore(app.obtainium()?low.replaceFirst("-release\\.apk$",".apk"):low,abis);
+   if(fit<0)continue;
    if(fit>score){winner=new BuildInfo(tag,name,link,digest.substring(7),count);score=fit;duplicate=false;}
    else if(fit==score)duplicate=true;
   }
-  if(winner==null||duplicate)throw new IOException("no unique compatible signed release asset");
+  if(winner==null)throw signedAndroidAsset?new NoCompatibleAndroidRelease():new NoStableAndroidRelease();
+  if(duplicate)throw new IOException("no unique compatible signed release asset");
   return winner;
  }
 
@@ -68,18 +139,22 @@ final class AppRelease {
    URI u=URI.create(link);
    return "https".equals(u.getScheme())&&"github.com".equals(u.getHost())&&u.getPort()==-1&&
     u.getUserInfo()==null&&u.getRawQuery()==null&&u.getRawFragment()==null&&
-    ("/jeronimo701/"+app.repo()+"/releases/download/"+tag+"/"+name).equals(u.getRawPath());
+    ("/"+app.owner()+"/"+app.repo()+"/releases/download/"+tag+"/"+name).equals(u.getRawPath());
   }catch(IllegalArgumentException ex){return false;}
  }
 
- // Two projects intentionally publish two-component version names. No global coercion.
+ // Only selected projects accept two-component versions. No global coercion.
  private static String canonicalVersion(AppCatalog.App app,String version){
   if(version==null)return null;
   String shortCore="(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)";
-  if("APK-Catalog".equals(app.repo())&&version.matches("v?"+shortCore))
+  boolean twoComponent = "APK-Catalog".equals(app.repo()) ||
+   ("MemoryOfShadow".equals(app.repo()) && "ru.nanospora.evashadow.notebook".equals(app.packageName()));
+  if(twoComponent&&version.matches("v?"+shortCore))
    return version+".0";
-  if("KomandDok".equals(app.repo())&&version.matches("(?:android-v)?"+shortCore))
-   return version.replaceFirst("^android-v","")+".0";
+  if(app.hasSeparateDesktopReleases()){
+   version=version.replaceFirst("^android-v","");
+   if(version.matches("v?"+shortCore))return version+".0";
+  }
   return version;
  }
 
@@ -87,11 +162,40 @@ final class AppRelease {
   return StableAppVersion.isStableTag(canonicalVersion(app,tag));
  }
 
+ static StableAppVersion.Relation relation(AppCatalog.App app,String installed,String tag){
+  return StableAppVersion.relation(canonicalVersion(app,installed),canonicalVersion(app,tag));
+ }
+
  static boolean hasUpdate(AppCatalog.App app,String installed,String tag){
-  return StableAppVersion.hasUpdate(canonicalVersion(app,installed),canonicalVersion(app,tag));
+  return relation(app,installed,tag)==StableAppVersion.Relation.UPDATE;
+ }
+
+ static boolean installedIsNewer(AppCatalog.App app,String installed,String tag){
+  return relation(app,installed,tag)==StableAppVersion.Relation.LOCAL_NEWER;
+ }
+
+ static boolean isAllowedAssetName(AppCatalog.App app,String low){
+  if(app.obtainium())return low.matches("app(?:-arm64-v8a|-armeabi-v7a|-x86_64)?-release\\.apk");
+  return !("ShadeRoutes".equals(app.repo())&&low.endsWith("-gl.apk"));
+ }
+
+ static boolean nativeAbisCompatible(java.util.zip.ZipFile apk,String[] abis){
+  boolean nativeCode=false;
+  var entries=apk.entries();
+  while(entries.hasMoreElements()){
+   String path=entries.nextElement().getName();
+   String[] parts=path.split("/");
+   if(parts.length!=3||!"lib".equals(parts[0])||!parts[2].endsWith(".so"))continue;
+   nativeCode=true;
+   for(String abi:abis)if(abi.equals(parts[1]))return true;
+  }
+  return !nativeCode;
  }
 
  static int abiScore(String name,String[] abis){
+  // Explicitly recognized publisher naming alias. Actual native libraries remain checked
+  // against SUPPORTED_ABIS after verified APK download; this is not universal fallback.
+  if(name.endsWith("-arm64.apk"))name=name.substring(0,name.length()-10)+"-arm64-v8a.apk";
   for(String arch:ABI){
    if(!name.endsWith("-"+arch+".apk"))continue;
    for(int i=0;i<abis.length;i++)if(arch.equals(abis[i]))return 100-i;

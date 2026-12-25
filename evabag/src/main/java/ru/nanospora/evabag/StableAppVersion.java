@@ -20,29 +20,22 @@ final class StableAppVersion {
         return versionTag != null && STABLE.matcher(versionTag).matches();
     }
 
-    static boolean hasUpdate(String installedVersion, String stableTag) {
-        // Deliberately do not guess what missing components or vendor-specific suffixes mean.
-        if (installedVersion == null || stableTag == null) {
-            return false;
-        }
+    enum Relation { UNKNOWN, UPDATE, CURRENT, LOCAL_NEWER }
+
+    static Relation relation(String installedVersion, String stableTag) {
+        // Unknown naming is not equality. Android versionCode is checked after APK verification.
+        if (installedVersion == null || stableTag == null) return Relation.UNKNOWN;
         Matcher installed = INSTALLED.matcher(installedVersion);
         Matcher available = STABLE.matcher(stableTag);
-        if (!installed.matches() || !available.matches()) {
-            return false;
-        }
+        if (!installed.matches() || !available.matches()) return Relation.UNKNOWN;
         for (int i = 1; i <= 3; i++) {
             String current = installed.group(i);
             String latest = available.group(i);
-            // No integer parsing, so even very large components can be compared exactly.
-            int order = Integer.compare(latest.length(), current.length());
-            if (order == 0) {
-                order = latest.compareTo(current);
-            }
-            if (order != 0) {
-                return order > 0;
-            }
+            int order = Integer.compare(current.length(), latest.length());
+            if (order == 0) order = current.compareTo(latest);
+            if (order != 0) return order < 0 ? Relation.UPDATE : Relation.LOCAL_NEWER;
         }
-        // Build metadata is ignored; a release outranks a prerelease at the same core version.
-        return installed.group(4) != null;
+        // Ignore build metadata; a stable release outranks a prerelease at the same core.
+        return installed.group(4) == null ? Relation.CURRENT : Relation.UPDATE;
     }
 }

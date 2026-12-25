@@ -1,0 +1,4 @@
+# QA EvaBag Android 1.0.15
+- Signed APK 2040881 bytes SHA256 cee47635d191c87bfc725994bc154ddd4fc9d2b7bff2bb85a7f92927d0b3ccf6. Original signer SHA256 3a37ea3125032361ce32634241611cc217f7b167369487be575abf166db62d24; package ru.nanospora.evabag, code25/name1.0.15 min31 target34.
+- 17 semantic status cases, 8 UI bindings, 8 dark/light badge contrast >=4.5, 52 model metadata/generation tests, 34 static regressions, 14 RNNT nonnetwork tests passed. 22 downloader checks from 1.0.14: live encoder resume (final 1MiB), full stock decoder, token and IT downloads, full hashes, corruption repair and reuse. Separate full encoder range HTTP 206 byte count and SHA verified; no physical Android or visuals tested in this artifact.
+- All 8 prior APK assets/resources byte-identical; CRC, signer, zipalign verified, no model binary included.

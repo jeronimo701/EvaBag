@@ -657,3 +657,11 @@ Models are optional downloads and retain their own licences and usage terms. Ref
 - Liquid AI: https://huggingface.co/LiquidAI
 
 No model weights are redistributed by this release.
+
+Liquid LFM3 1.7B Q4_K_M — Liquid AI, LFM Open License 1.0.
+The model weights are not embedded, redistributed, or mirrored by EvaBag.
+If the user chooses the experimental model, the app downloads the unchanged
+artifact from its pinned official Liquid AI Hugging Face repository and
+verifies file length and SHA-256 before making it available.
+Model card: https://huggingface.co/LiquidAI/LFM3-1.7B
+License: https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/blob/b3f2ae5d73cd3c91bf40e8ba752c648aa05dffdf/LICENSE
