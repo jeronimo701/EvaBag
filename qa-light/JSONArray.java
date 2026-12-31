@@ -5,5 +5,6 @@ public class JSONArray {
  public JSONArray(String ignored){throw new UnsupportedOperationException();}
  public JSONArray put(JSONObject o){a.add(o);return this;}
  public int length(){return a.size();}
+ public JSONObject getJSONObject(int i){return a.get(i);}
  public JSONObject optJSONObject(int i){return a.get(i);}
 }

@@ -1,0 +1,1 @@
+package com.google.mlkit.common;import android.content.Context;public class MlKit {public static int count;public static void initialize(Context c){if(++count!=1)throw new IllegalStateException("double init");}}

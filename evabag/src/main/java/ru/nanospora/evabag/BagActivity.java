@@ -25,7 +25,7 @@ public final class BagActivity extends Activity {
  private record Row(LinearLayout box,TextView installed,TextView status,ProgressBar progress,Button button) {}
  private PackStore store;
  private final LinkedHashMap<AppCatalog.App,AppRow> appRows=new LinkedHashMap<>();
- private record AppRow(TextView installed,TextView update,TextView note,Button action,Button releasePage){}
+ private record AppRow(TextView installed,TextView update,TextView note,Button action,Button check,Button releasePage){}
  private AppDownloads downloads;
  private static final int ENABLE_INSTALLS=2237,INSTALL_APK=2238;
  private String pendingInstallRepo;
@@ -51,7 +51,8 @@ public final class BagActivity extends Activity {
  }};
  private ScrollView modelScreen,appScreen;
  private BagDeck deck;
- private TextView pageTitle;
+ private TextView pageTitle,translatorStatus;
+ private String translatorStatusLast;
  private boolean showingApps;
  private int text,muted,card,accent,readyCard,readyBadge,readyText,updateBadge,updateText,neutralBadge,neutralText,errorBadge,errorText;
  private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -101,9 +102,11 @@ public final class BagActivity extends Activity {
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);modelScreen=scroll;
   LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);col.setPadding(dp(18),0,dp(18),dp(28));
   scroll.addView(col,new ScrollView.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
+  if(ru.nanospora.evabag.translation.TranslationActivity.isSupported(this))addTranslatorCard(col,night);
   var tip=label("Общие офлайн-модели для приложений Евы. Выбери, что скачать; ничего не качается само.",15,muted,Typeface.NORMAL);
   tip.setPadding(0,dp(6),0,dp(12));col.addView(tip);
   addModelUpdates(col);
+
 
 
   var otherModelsContent=new LinearLayout(this);
@@ -428,7 +431,24 @@ public final class BagActivity extends Activity {
   if(entries.isEmpty())customContent.addView(label("Здесь появятся приложения из добавленных репозиториев.",14,muted,Typeface.NORMAL));
   for(var entry:entries){
    String repo=entry.repo();
-   if(entry.verified()){
+   var promoted=AppCatalog.builtIn(repo);
+   if(promoted!=null){
+    var box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+    box.setPadding(dp(14),dp(12),dp(14),dp(5));box.setBackground(background(card,14));
+    var lp=new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT);
+    lp.bottomMargin=dp(8);customContent.addView(box,lp);
+    box.addView(label(promoted.name(),16,text,Typeface.BOLD));
+    boolean same=!entry.verified()||(promoted.packageName().equals(entry.packageName())&&
+       promoted.signerSha()!=null&&promoted.signerSha().equalsIgnoreCase(entry.signerSha()));
+    box.addView(label(same?"Теперь есть проверенная карточка в общем каталоге. Ваша запись сохранена.":
+       "Ваша прежняя запись отличается по пакету или подписи. Она сохранена; для безопасной загрузки используйте проверенную карточку.",13,muted,Typeface.NORMAL));
+    var open=customButton("Открыть карточку",()->{
+     catalogPage=AppCatalog.GROUPS.get(0).apps().contains(promoted)?0:1;paintCatalog();refreshApps();
+     var row=appRows.get(promoted);if(row!=null)row.action().requestFocus();
+    });
+    box.addView(open,new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(48)));
+    box.addView(customButton("Убрать свою запись",()->removeCustom(entry)),new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(48)));
+   }else if(entry.verified()){
     var item=AppCatalog.custom(repo,entry.packageName(),entry.signerSha());
     customItems.put(repo,item);
     addApps(customContent,null,java.util.List.of(item));
@@ -455,6 +475,20 @@ public final class BagActivity extends Activity {
   add.setEnabled(entries.size()<CustomAppStore.LIMIT);
   customContent.addView(add,new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,dp(54)));
   if(entries.size()>=CustomAppStore.LIMIT)customContent.addView(label("Лимит каталога: "+CustomAppStore.LIMIT+" репозитория.",13,muted,Typeface.NORMAL));
+ }
+ private void addTranslatorCard(LinearLayout col,boolean night){
+  var box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(14),dp(16),dp(14));box.setBackground(popupSurface());
+  var position=new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT);position.topMargin=dp(8);position.bottomMargin=dp(14);col.addView(box,position);
+  box.addView(label("Переводчик Google ML Kit · RU ↔ EN",18,text,Typeface.BOLD));
+  translatorStatus=label("Русский пакет: статус неизвестен",14,muted,Typeface.NORMAL);translatorStatus.setPadding(0,dp(5),0,dp(10));box.addView(translatorStatus);
+  var open=new Button(this);open.setAllCaps(false);open.setText("Открыть переводчик");open.setTextSize(16);open.setTypeface(Typeface.DEFAULT,Typeface.BOLD);open.setTextColor(night?0xff241438:0xffffffff);open.setPadding(dp(14),dp(10),dp(14),dp(10));open.setMinHeight(dp(52));open.setFocusable(true);open.setBackgroundTintList(null);
+  int fill=night?0xffd2b2ff:0xff63419a;int focus=night?0xfff4e9ff:0xff392260;var normal=background(fill,14);var focused=background(fill,14);focused.setStroke(dp(3),focus);var states=new android.graphics.drawable.StateListDrawable();states.addState(new int[]{android.R.attr.state_focused},focused);states.addState(new int[]{},normal);
+  open.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(night?0x33241438:0x44ffffff),states,background(0xffffffff,14)));
+  open.setOnClickListener(v->startActivity(new android.content.Intent(this,ru.nanospora.evabag.translation.TranslationActivity.class)));box.addView(open,new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
+  refreshTranslatorCard();
+ }
+ private void refreshTranslatorCard(){
+  if(translatorStatus==null)return;String value=ru.nanospora.evabag.translation.TranslationActivity.knownModelStatus();if(!value.equals(translatorStatusLast)){translatorStatusLast=value;translatorStatus.setText(value);}
  }
  private Button customButton(String title,Runnable action){
   var button=accordionButton();button.setText(title);button.setMinHeight(dp(46));
@@ -606,9 +640,15 @@ public final class BagActivity extends Activity {
     releasePage.setContentDescription(app.name()+": открыть список релизов GitHub в браузере");
     releasePage.setVisibility(View.GONE);
     releasePage.setOnClickListener(v->openExternalPage(app.releasesPage()));
-    appRows.put(app,new AppRow(installed,update,note,b,releasePage));
+    var check=new Button(this,null,android.R.attr.borderlessButtonStyle);
+    check.setAllCaps(false);check.setTextColor(accent);check.setText("Проверить версию");
+    check.setMinHeight(dp(48));check.setFocusable(true);
+    check.setContentDescription(app.name()+": проверить версию без скачивания");
+    check.setOnClickListener(v->{downloads.refresh(app,true);paintApps();});
+    appRows.put(app,new AppRow(installed,update,note,b,check,releasePage));
     b.setText("Скачать APK");
     box.setOnClickListener(v->{if(b.isEnabled())activateApp(app);});
+    box.setFocusable(false);b.setFocusable(true);
     b.setOnClickListener(v->activateApp(app));
    }else if(app.link()==null){
     if(app.packageName()!=null){
@@ -628,8 +668,10 @@ public final class BagActivity extends Activity {
     if(ownLink!=null)publicLinkCards.put(ownLink,box);
    }
    box.addView(b,new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(48)));
-   if(app.downloadable())box.addView(appRows.get(app).releasePage(),
-    new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(48)));
+   if(app.downloadable()){
+    box.addView(appRows.get(app).check(),new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(48)));
+    box.addView(appRows.get(app).releasePage(),new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(48)));
+   }
    if(app.canTrack()){
     var track=trackingButton(app);
     var trackLp=new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(48));
@@ -640,7 +682,7 @@ public final class BagActivity extends Activity {
  }
  private Button trackingButton(AppCatalog.App app){
   var track=new Button(this,null,android.R.attr.borderlessButtonStyle);
-  track.setAllCaps(false);
+  track.setAllCaps(false);track.setFocusable(true);
   track.setText("Добавить в Obtainium  ↗");
   track.setContentDescription(app.name()+": добавить в Obtainium");
   track.setTextColor(accent);track.setTextSize(13);
@@ -721,8 +763,10 @@ public final class BagActivity extends Activity {
     row.note().setText(notice);
     row.note().setTextColor(state.problem()==AppDownloads.Problem.NONE?muted:statusInk(StatusTone.ERROR));
    }
-   boolean busy=state.busy()||downloads.downloading(item)||downloads.isWorking(item);
-   String title=busy?"Загрузка…":downloads.hasReady(item)?"Установить проверенный APK":
+   boolean checking=downloads.isChecking(item);
+   boolean busy=state.busy()||downloads.downloading(item)||downloads.isWorking(item)||checking;
+   row.check().setEnabled(!busy);row.check().setText(checking?"Проверяем версию…":"Проверить версию");
+   String title=checking?"Проверка версии…":busy?"Загрузка…":downloads.hasReady(item)?"Установить проверенный APK":
      update?"Скачать обновление":localNewer?"Проверить ещё раз":"Скачать APK";
    row.action().setEnabled(!busy);row.action().setText(title);
    row.releasePage().setVisibility(!busy&&(state.offerReleasePage()||localNewer)?View.VISIBLE:View.GONE);
@@ -732,7 +776,7 @@ public final class BagActivity extends Activity {
  }
  private void activateApp(AppCatalog.App item){
   var state=downloads.state(item);
-  if(state.busy()||downloads.downloading(item)||downloads.isWorking(item))return;
+  if(state.busy()||downloads.downloading(item)||downloads.isWorking(item)||downloads.isChecking(item))return;
   var ready=downloads.readyApk(item);
   if(ready!=null){downloads.takeOffer(item);installApp(item,ready);return;}
   var installed=downloads.installed(item);
@@ -743,7 +787,15 @@ public final class BagActivity extends Activity {
  }
  private void trackInObtainium(AppCatalog.App item){
   if(!item.canTrack())return;
-  var deep=new Uri.Builder().scheme("obtainium").authority("add").appendQueryParameter("url",item.repositoryPage()).build();
+  Uri deep;
+  try{
+   // The official app-import URI supports a per-app APK filter; ordinary legacy cards keep add URL behavior.
+   String config=ObtainiumConfig.filtered(item);
+   deep=new Uri.Builder().scheme("obtainium").authority(config==null?"add":"app")
+      .appendQueryParameter("url",config==null?item.repositoryPage():config).build();
+  }catch(Exception invalid){
+   Toast.makeText(this,"Не удалось сформировать безопасную подписку.",Toast.LENGTH_SHORT).show();return;
+  }
   var intent=new Intent(Intent.ACTION_VIEW,deep).setPackage(AppCatalog.OBTAINIUM_PACKAGE);
   try{startActivity(intent);}
   catch(ActivityNotFoundException|SecurityException ex){
@@ -892,6 +944,7 @@ public final class BagActivity extends Activity {
   if(request==84&&queued!=null){var p=queued;var includeBase=queuedIncludeBase;queued=null;queuedIncludeBase=false;begin(p,includeBase);}
  }
  private void paint(){
+  refreshTranslatorCard();
   var t=ModelDownloadService.task;boolean busy=t!=null&&!t.finished;
   for(var e:rows.entrySet()){
    var p=e.getKey();var r=e.getValue();boolean thisTask=t!=null&&t.pack==p, ready=store.ready(p);

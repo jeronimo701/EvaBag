@@ -56,6 +56,7 @@ final class AppDownloads {
  }
  boolean downloading(AppCatalog.App item){return ledger.contains("job:"+item.repo());}
  boolean isWorking(AppCatalog.App item){return working.containsKey(item.repo());}
+ boolean isChecking(AppCatalog.App item){return checking.contains(item.repo());}
 
  private void change(AppCatalog.App item,AppRelease.BuildInfo info,long checked,String notice,boolean busy){
   change(item,info,checked,notice,busy,Problem.NONE);
@@ -70,6 +71,7 @@ final class AppDownloads {
  }
  void refresh(AppCatalog.App item){refresh(item,false);}
  void refresh(AppCatalog.App item,boolean explicit){
+  if(!item.downloadable()||item.packageName()==null||downloading(item)||isWorking(item))return;
   var current=state(item);
   if(!explicit&&current.offerReleasePage())return; // Keep the recovery action until an explicit retry.
   if(!explicit&&current.checked()>0 && SystemClock.elapsedRealtime()-current.checked()<REFRESH_MS)return;
@@ -82,7 +84,7 @@ final class AppDownloads {
     if(!isWorking(item)&&!downloading(item))change(item,info,SystemClock.elapsedRealtime(),null,false);
    }catch(Exception failure){
     if(!isWorking(item)&&!downloading(item))change(item,null,SystemClock.elapsedRealtime(),releaseNotice(failure),false,Problem.RELEASE);
-   }finally{checking.remove(item.repo());}
+   }finally{checking.remove(item.repo());main.post(repaint);}
   });
  }
  void start(AppCatalog.App item){
@@ -130,7 +132,7 @@ final class AppDownloads {
   var o=new JSONObject(raw);String stored=o.getString("file");
   var a=new AppRelease.BuildInfo(o.getString("tag"),o.getString("filename"),o.getString("url"),o.getString("sha"),o.getLong("bytes"));
   if(!stored.matches("eva-[0-9a-f-]{36}\\.apk")||!a.filename().matches("[A-Za-z0-9][A-Za-z0-9._-]{0,140}\\.apk")||
-     !AppRelease.isStableTag(item,a.tag())||!AppRelease.isAssetLink(a.url(),item,a.tag(),a.filename())||
+     !AppRelease.isStableTag(item,a.tag())||!AppRelease.matchesStableAsset(item,a.tag(),a.filename())||!AppRelease.isAssetLink(a.url(),item,a.tag(),a.filename())||
      a.bytes()<=0||a.bytes()>AppRelease.MAX_BYTES||!a.sha().matches("[0-9a-f]{64}"))throw new IOException("invalid download record");
   return new Job(o.getLong("id"),stored,a);
  }
@@ -258,7 +260,8 @@ final class AppDownloads {
  private void validate(File file,AppRelease.BuildInfo asset,AppCatalog.App item)throws Exception{
   PackageInfo pkg=verifiedArchive(app,file,asset);
   if(!item.packageName().equals(pkg.packageName))throw new IOException("wrong package");
-  if(item.custom()&&!pinnedSignerApplies(pkg,item.signerSha()))throw new OtherSigner();
+  if(item.signerSha()!=null&&!pinnedSignerApplies(pkg,item.signerSha()))throw new OtherSigner();
+  if(!AppRelease.matchesStableVersion(item,asset.tag(),pkg.versionName))throw new IOException("wrong APK version");
   checkInstalled(app.getPackageManager(),pkg);
  }
  private static PackageInfo verifiedArchive(Context context,File file,AppRelease.BuildInfo asset)throws Exception{
@@ -367,8 +370,8 @@ final class AppDownloads {
    File apk=readyFile(name);
    if(apk==null)return null;
    if(!apk.isFile()){retireReady(item,name,apk);return null;}
-   var pkg=app.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(),item.custom()?PackageManager.GET_SIGNING_CERTIFICATES:0);
-   if(item.custom()&&(pkg==null||!pinnedSignerApplies(pkg,item.signerSha())))return null;
+   var pkg=app.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(),item.signerSha()!=null?PackageManager.GET_SIGNING_CERTIFICATES:0);
+   if(item.signerSha()!=null&&(pkg==null||!pinnedSignerApplies(pkg,item.signerSha())))return null;
    var current=installed(item);
    if(pkg==null||!item.packageName().equals(pkg.packageName)
        ||current!=null&&current.getLongVersionCode()>pkg.getLongVersionCode()||isInstalled(item,apk)){

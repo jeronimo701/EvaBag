@@ -1,0 +1,1 @@
+package com.google.mlkit.nl.translate;import com.google.android.gms.tasks.*;public class Translator{public Task<String> translate(String t){Task<String> x=new Task<>();x.complete(t);return x;}public void close(){}}

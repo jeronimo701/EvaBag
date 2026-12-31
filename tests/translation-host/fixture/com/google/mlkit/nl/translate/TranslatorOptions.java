@@ -1,0 +1,1 @@
+package com.google.mlkit.nl.translate;public class TranslatorOptions{public static class Builder{public Builder setSourceLanguage(String x){return this;}public Builder setTargetLanguage(String x){return this;}public TranslatorOptions build(){return new TranslatorOptions();}}}

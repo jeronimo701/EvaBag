@@ -17,12 +17,18 @@ final class AppCatalog {
   String releasesPage(){return downloadable()?repositoryPage()+"/releases":null;}
   boolean obtainium(){return "dev.imranr.obtainium".equals(packageName);}
   boolean canTrack(){return downloadable()&&!obtainium()&&!custom;}
-  boolean hasSeparateDesktopReleases(){return "KomandDok".equals(repo);}
+  boolean hasSeparateDesktopReleases(){return "KomandDok".equals(repo)||"FireLamp-Portable".equals(repo);}
  }
 
  static final String POLKA_PACKAGE="ru.jeronimo701.evabooks", DESK_PACKAGE="ru.nanospora.evainbox";
  static boolean polka(App a){return "EvaBooksTransfer".equals(a.repo())&&POLKA_PACKAGE.equals(a.packageName())&&!a.custom();}
  static String customRepo(String input){
+  String repo=storedRepo(input);
+  validateCustomRepo(repo);
+  return repo;
+ }
+ // A saved entry must remain readable when a later app release promotes its repository.
+ static String storedRepo(String input){
   final java.net.URI u;
   try{u=java.net.URI.create(input==null?"":input.trim());}catch(RuntimeException e){throw new IllegalArgumentException("Вставь ссылку на свой публичный репозиторий GitHub.");}
   String path=u.getRawPath();
@@ -31,14 +37,21 @@ final class AppCatalog {
       ||!path.matches("/jeronimo701/[A-Za-z0-9][A-Za-z0-9._-]{0,99}(?:/releases(?:/latest|/tag/[A-Za-z0-9._-]+|/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)?)?/?"))
    throw new IllegalArgumentException("Нужна публичная ссылка https://github.com/jeronimo701/репозиторий без дополнительных параметров.");
   String repo=path.split("/")[2];
-  validateCustomRepo(repo);
+  validateRepoSyntax(repo);
   return repo;
  }
- private static void validateCustomRepo(String repo){
+ private static void validateRepoSyntax(String repo){
   if(repo==null||!repo.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,99}")||repo.endsWith(".git"))
    throw new IllegalArgumentException("Некорректное имя репозитория.");
-  if(GROUPS.stream().flatMap(g->g.apps().stream()).anyMatch(a->repo.equalsIgnoreCase(a.repo())))
+ }
+ private static void validateCustomRepo(String repo){
+  validateRepoSyntax(repo);
+  if(builtIn(repo)!=null)
    throw new IllegalArgumentException("Этот репозиторий уже есть в каталоге.");
+ }
+ static App builtIn(String repo){
+  if(repo==null)return null;
+  return GROUPS.stream().flatMap(g->g.apps().stream()).filter(a->repo.equalsIgnoreCase(a.repo())).findFirst().orElse(null);
  }
  static App custom(String repo,String packageName,String signerSha){
   validateCustomRepo(repo);
@@ -54,6 +67,33 @@ final class AppCatalog {
   return new App(name,description,"GitHub · стабильный релиз",GITHUB+repo+"/releases/latest",repo,packageName);
  }
 
+ static App verifiedStable(String name,String description,String repo,String packageName,String signerSha){
+  return new App(name,description,"GitHub — стабильный релиз",GITHUB+repo+"/releases",repo,packageName,signerSha,false);
+ }
+ // The six newly promoted repositories use an explicit, versioned stable-APK identity.
+ static String stableApkPrefix(App app){
+  if(app.repo()==null||app.custom())return null;
+  return switch(app.repo()){
+   case "Navi" -> "Navi";
+   case "Televa" -> "Televa";
+   case "Adaptive-TV-Launcher" -> "Adaptive-TV-Launcher";
+   case "EvaDay" -> "EvaDay";
+   case "EvoRuler" -> "EvoRuler";
+   case "FireLamp-Portable" -> "EvaGarland";
+   default -> null;
+  };
+ }
+ static String stableApkSuffix(App app){return "Navi".equals(app.repo())?"-global-root-arm64":"";}
+ static String stableApkName(App app,String tag){
+  String prefix=stableApkPrefix(app);
+  if(prefix==null||tag==null)return null;
+  String version=tag.replaceFirst("^android-v","").replaceFirst("^v","");
+  return StableAppVersion.isStableTag(version)?prefix+"-"+version+stableApkSuffix(app)+".apk":null;
+ }
+ static String obtainiumApkRegex(App app){
+  String prefix=stableApkPrefix(app);
+  return prefix==null?null:"(?:^|/)"+prefix+"-[0-9]+\\.[0-9]+\\.[0-9]+"+stableApkSuffix(app)+"\\.apk$";
+ }
  static App publicLink(String name,String description,String repo,String tag,boolean debug){
   String path=tag==null?"/releases/latest":"/releases/tag/"+tag;
   return new App(name,description,debug?"GitHub · тестовая сборка":"Открыть GitHub",GITHUB+repo+path,null,null);
@@ -95,16 +135,17 @@ final class AppCatalog {
    release("На районе","Поручения на карте для себя, семьи и команды.","na-rayone-rooms","dev.narayone.rooms.preview")
   )),
   new Group("Другие Android-проекты · ссылки",List.of(
-   publicLink("Нави","Сайты как приложения и быстрые действия.","Navi",null,false),
-   publicLink("Телева","IPTV-плеер для Android и Android TV.","Televa",null,false),
-   publicLink("Адаптивный ТВ-лаунчер","Лаунчер Android TV и Google TV.","Adaptive-TV-Launcher",null,false),
-   publicLink("День Евы","Календарь, будильники и таймер.","EvaDay",null,false),
+   verifiedStable("Нави","Сайты как приложения и быстрые действия.","Navi","ru.jeronimo701.navi","3a37ea3125032361ce32634241611cc217f7b167369487be575abf166db62d24"),
+   verifiedStable("Телева","IPTV-плеер для Android и Android TV.","Televa","ru.jeronimo701.evatv","23181033f6f9f79dd03451e8ad85f8d026a920f582cfb8f9a142ab38d26e20b8"),
+   verifiedStable("Линейка Evo Ruler","Линейка, уровень и измерение углов.","EvoRuler","ru.jeronimo701.evoruler","c2ec000a31bb11e44412005b68d0f27f48230efedeb607adad6d65e1e16dd928"),
+   verifiedStable("Адаптивный ТВ-лаунчер","Лаунчер Android TV и Google TV.","Adaptive-TV-Launcher","app.adaptivetv.launcher","23181033f6f9f79dd03451e8ad85f8d026a920f582cfb8f9a142ab38d26e20b8"),
+   verifiedStable("День Евы","Календарь, будильники и таймер.","EvaDay","ru.nanospora.evaday","23181033f6f9f79dd03451e8ad85f8d026a920f582cfb8f9a142ab38d26e20b8"),
    publicLink("Микшер фоновых шумов","Офлайн-фоновый звук для наушников.","SpeechBlocker",null,true),
    publicLink("Борис","Пульт роботов Roborock / Valetudo.","Boris",null,true),
    publicLink("Okdesk · мобильный клиент","Заявки, поиск и файлы с телефона.","OkdeskAndroid",null,true),
    publicLink("Okdesk · помощник","Быстрые ответы и сценарии.","OkdeskAssistant",null,true),
    publicLink("UPScanner · Android","Сверка оборудования и учёт кодов.","UPScanner","android-v1.4",false),
-   publicLink("Огненная лампа · Android","Пульт управления FireLamp.","FireLamp-Portable","android-v1.2.5",false)
+   verifiedStable("Огненная лампа · Android","Пульт управления FireLamp.","FireLamp-Portable","ru.jeronimo701.firelamp.control","8d0fa98b95cb7380d59d2d1e48406228a2cd0c4d3ba25b2568c023bdd4121122")
   )),
   new Group("Каталоги",List.of(
    OBTAINIUM,

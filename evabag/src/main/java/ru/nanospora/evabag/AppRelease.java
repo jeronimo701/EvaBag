@@ -120,7 +120,7 @@ final class AppRelease {
       !digest.matches("sha256:[a-f0-9]{64}")||!isAssetLink(link,app,tag,name))continue;
    String low=name.toLowerCase(Locale.ROOT);
    if(low.matches(".*(?:^|[-_.])(debug|unsigned|test|split|beta|alpha)(?:[-_.]|$).*"))continue;
-   if(!isAllowedAssetName(app,low))continue;
+   if(!isAllowedAssetName(app,low)||!matchesStableAsset(app,tag,name))continue;
    if(preview&&!("EvaBooksTransfer-0.1.12.apk".equals(name)&&count==4602802L
        &&"sha256:7f8c2689b762ec5665a56945c4e5793ef0760bc794dc5f3cfc1744d85827340d".equals(digest)))continue;
    signedAndroidAsset=true;
@@ -159,7 +159,7 @@ final class AppRelease {
  }
 
  static boolean isStableTag(AppCatalog.App app,String tag){
-  return StableAppVersion.isStableTag(canonicalVersion(app,tag));
+  return tag!=null&&(!app.hasSeparateDesktopReleases()||tag.startsWith("android-v"))&&StableAppVersion.isStableTag(canonicalVersion(app,tag));
  }
 
  static StableAppVersion.Relation relation(AppCatalog.App app,String installed,String tag){
@@ -174,6 +174,16 @@ final class AppRelease {
   return relation(app,installed,tag)==StableAppVersion.Relation.LOCAL_NEWER;
  }
 
+ static boolean matchesStableAsset(AppCatalog.App app,String tag,String filename){
+  if(AppCatalog.stableApkPrefix(app)==null)return true;
+  String expected=AppCatalog.stableApkName(app,tag);
+  return expected!=null&&expected.equals(filename);
+ }
+ static boolean matchesStableVersion(AppCatalog.App app,String tag,String version){
+  if(AppCatalog.stableApkPrefix(app)==null)return true;
+  String expected=canonicalVersion(app,tag);
+  return expected!=null&&version!=null&&expected.replaceFirst("^v","").equals(version);
+ }
  static boolean isAllowedAssetName(AppCatalog.App app,String low){
   if(app.obtainium())return low.matches("app(?:-arm64-v8a|-armeabi-v7a|-x86_64)?-release\\.apk");
   return !("ShadeRoutes".equals(app.repo())&&low.endsWith("-gl.apk"));

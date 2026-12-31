@@ -1,0 +1,2 @@
+# Translation host fixtures
+Synthetic Android/ML Kit mock classes compile the actual Engine, DownloadPolicy and DeviceSupport for JVM testing; not real SDK execution. Compile all fixture Java files plus DownloadPolicyHostTest.java and production translation Engine.java, DownloadPolicy.java, DeviceSupport.java using JDK17 `javac -encoding UTF-8 -d <temporary class dir>`, then run fully qualified DeviceSupportHostTest, DownloadPolicyHostTest and EngineHostTest under ru.nanospora.evabag.translation. Production app code is not replaced by fixtures.

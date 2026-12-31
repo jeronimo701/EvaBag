@@ -79,10 +79,10 @@ class BagRulesTest {
    try{AppRelease.select(bad,bad.optString("tag_name").startsWith("v0.1")?polka:desk,ARM);throw new AssertionError();}
    catch(AppRelease.NoStableAndroidRelease expected){}
   }
-  var staged=AppCatalog.custom("Adaptive-TV-Launcher",null,null);
-  var pinnedApp=AppCatalog.custom("Adaptive-TV-Launcher","app.adaptivetv.launcher","a".repeat(64));
+  var staged=AppCatalog.custom("QA-Sample-App",null,null);
+  var pinnedApp=AppCatalog.custom("QA-Sample-App","app.adaptivetv.launcher","a".repeat(64));
   check(staged.custom()&&staged.packageName()==null&&!staged.canTrack()&&pinnedApp.signerSha().equals("a".repeat(64)));
-  check(AppCatalog.customRepo("https://github.com/jeronimo701/Adaptive-TV-Launcher/releases/tag/v0.6.19").equals("Adaptive-TV-Launcher"));
+  check(AppCatalog.customRepo("https://github.com/jeronimo701/QA-Sample-App/releases/tag/v0.6.19").equals("QA-Sample-App"));
   for(String bad:java.util.List.of("https://github.com/another/Repo","https://evil.example/jeronimo701/Repo",
       "http://github.com/jeronimo701/Repo","https://github.com/jeronimo701/EvaBag/releases",
       "https://github.com/jeronimo701/Repo?x=1","https://github.com/jeronimo701/Repo/releases/../x")){

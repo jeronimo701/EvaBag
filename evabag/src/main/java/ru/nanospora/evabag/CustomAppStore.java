@@ -21,7 +21,7 @@ final class CustomAppStore {
    var array=new JSONArray(prefs.getString(KEY,"[]"));
    for(int i=0;i<array.length()&&result.size()<LIMIT;i++)try{
     var j=array.getJSONObject(i);
-    String repo=AppCatalog.customRepo("https://github.com/jeronimo701/"+j.getString("repo"));
+    String repo=AppCatalog.storedRepo("https://github.com/jeronimo701/"+j.getString("repo"));
     String pkg=j.optString("package","");
     String sha=j.optString("signer","");
     var entry=valid(pkg,sha)?new Entry(repo,pkg,sha):new Entry(repo,null,null);

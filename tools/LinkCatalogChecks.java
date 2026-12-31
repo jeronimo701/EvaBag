@@ -10,7 +10,7 @@ public class LinkCatalogChecks{
    // Link entries must not make a manually added repo invalid or infer a trusted package.
    if(!AppCatalog.customRepo("https://github.com/jeronimo701/"+repo).equals(repo))throw new AssertionError();
   }
-  if(!found.equals(Set.of("Navi","Televa","Adaptive-TV-Launcher","EvaDay","SpeechBlocker","Boris","OkdeskAndroid","OkdeskAssistant","UPScanner","FireLamp-Portable")))throw new AssertionError(found);
-  System.out.println("PASS 10 link-only entries: all distinct, only public GitHub links, no APK path or signer");
+  if(!found.equals(Set.of("SpeechBlocker","Boris","OkdeskAndroid","OkdeskAssistant","UPScanner")))throw new AssertionError(found);
+  System.out.println("PASS 5 link-only entries: all distinct, only public GitHub links, no APK path or signer");
  }
 }

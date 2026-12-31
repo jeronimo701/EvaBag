@@ -1,0 +1,1 @@
+package com.google.android.gms.tasks;import java.util.concurrent.*;public class Tasks{public static <T>T await(Task<T> t,long time,TimeUnit unit)throws Exception{return t.f.get(time,unit);}}
